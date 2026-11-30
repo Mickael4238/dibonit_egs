@@ -12,6 +12,7 @@ const COL_TYPE_SHIFT :u8 = 3;
 
 pub(crate) type Cid = u16;     // type of column id
 pub type Csize = u16;   // type of column size
+pub type ChildCol = (Rcapa,Rcapa);
 type Ctype = u8;    // type of column type (note: only 5 bits)
 #[derive(Debug, Clone, PartialEq)]
 pub enum DColumn {

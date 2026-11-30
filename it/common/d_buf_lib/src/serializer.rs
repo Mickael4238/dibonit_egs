@@ -2,8 +2,8 @@ use crate::*;
 use std::any::Any;
 use d_err_lib::{DErr, DErrMap};
 use crate::{DColumn, Fe, Rc, Re};
-use crate::buffer::Bsize;
-use crate::column::{Cid,Csize};
+use crate::buffer::{Bpos, Bsize};
+use crate::column::{ChildCol, Cid, Csize};
 use crate::table::{DBufTable, Rcapa, Tid};
 pub type DTableBox = Box<dyn DBuffTablesTrait>;
 
@@ -63,9 +63,24 @@ pub trait serialize_num{fn to_bytes_v(&self) -> Vec<u8>;}
 impl serialize_num for u8{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
 impl serialize_num for u16{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
 impl serialize_num for u32{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for f32{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
 impl serialize_num for u64{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
+impl serialize_num for i8{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
+impl serialize_num for i16{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
+impl serialize_num for i32{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
+impl serialize_num for i64{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
+impl serialize_num for f32{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
+impl serialize_num for f64{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
 impl serialize_num for usize{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
+impl serialize_num for ChildCol{fn to_bytes_v(&self) -> Vec<u8>{
+    let mut v = Vec::with_capacity(size_of::<Tid>()+ size_of::<Bpos>());
+    match self{
+        (child_pos,child_count) => {
+            v.append(&mut child_pos.to_bytes_v());
+            v.append(&mut child_count.to_bytes_v());
+        }
+    }
+    v
+}}
 
 pub trait serialize_str {
     fn to_ascii_bytes(&self, size: usize) ->  Re<Vec<u8>>;
