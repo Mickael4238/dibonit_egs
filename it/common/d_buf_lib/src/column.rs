@@ -5,7 +5,7 @@ use d_err_lib::{DErr, DErrMap};
 use crate::{Fe, Rc, Re,Bsize};
 use crate::buffer::Bpos;
 use crate::serializer::{serialize_num,serialize_str};
-use crate::table::{DBufTable, Tid};
+use crate::table::{DBufTable, Rcapa, Tid};
 
 const COL_ID_HIGH_MASK: u8 = 0x07;
 const COL_TYPE_SHIFT :u8 = 3;
@@ -105,7 +105,7 @@ impl DColumn {
             Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))
         }else {
             Ok(match &self {
-                DColumn::Boolean(_) =>  (row[0] != 0).to_string(),
+                DColumn::Boolean(_) =>  (row[0] != 0).to_string(), //to be better on multiple bool for a table.
                 DColumn::U8(_) => row[0].to_string(),
                 DColumn::U16(_) => u16::from_le_bytes(row.try_into().unwrap()).to_string(),
                 DColumn::U32(_) => u32::from_le_bytes(row.try_into().unwrap()).to_string(),
@@ -118,11 +118,12 @@ impl DColumn {
                 DColumn::F64(_) => f64::from_le_bytes(row.try_into().unwrap()).to_string(),
                 DColumn::UtcTime(_) => i64::from_le_bytes(row.try_into().unwrap()).to_string(),
                 DColumn::Char(_, _) | DColumn::Ascii(_, _) | DColumn::String(_, _) => {
-                    String::from_utf8_lossy(row).trim_end_matches('\0').to_string()
+                    //String::from_utf8_lossy(row).trim_end_matches('\0').to_string()
+                    String::from_utf8_lossy(row).to_string()
                 }
                 DColumn::Child  (_,tid,_) => {
-                    let offset = u32::from_le_bytes(row[0..4].try_into().unwrap());
-                    let count = u32::from_le_bytes(row[4..8].try_into().unwrap());
+                    let offset = Rcapa::from_le_bytes(row[0..size_of::<Rcapa>()].try_into().unwrap());
+                    let count = Rcapa::from_le_bytes(row[size_of::<Rcapa>()..2*size_of::<Rcapa>()].try_into().unwrap());
                     format!("child(table_id: {}, offset: {}, count: {})", tid, offset, count)
                 }
             })
