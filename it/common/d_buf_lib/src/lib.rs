@@ -1324,14 +1324,14 @@ mod tests {
             }
         }
     }
-    #[derive(Clone)]
+    #[derive(Clone, PartialEq, Debug)]
     pub struct Product { id: u32, name: String,price: f32,origin_city : City}
 
-    #[derive(Clone)]
+    #[derive(Clone, PartialEq, Debug)]
     struct Order { id: u32, date: u64, products: Vec<Product> }
-    #[derive(Clone)]
+    #[derive(Clone, PartialEq, Debug)]
     struct City { id: u32, name: String }
-    #[derive(Clone)]
+    #[derive(Clone, PartialEq, Debug)]
     struct User { id: u32, name: String, orders: Vec<Order> ,cities: Vec<City>}
     fn build_users()-> Vec<User> {
         let mut alex_order1_products = Vec::with_capacity(2);
@@ -1371,13 +1371,114 @@ mod tests {
 
         ret
     }
+    impl User {
+        fn from_dbuff(buffer: &DBufTOTO) -> Re<Vec<User>> {
+            let user_table = buffer.tables.iter().find(|t| t.table_id == 1).ok_or(DErr::RootError(Fe::DBufNotFound, 1, Rc::DBufNotFound(1)))?;
+            let order_table = buffer.tables.iter().find(|t| t.table_id == 3).ok_or(DErr::RootError(Fe::DBufNotFound, 1, Rc::DBufNotFound(3)))?;
+            let city_table = buffer.tables.iter().find(|t| t.table_id == 2).ok_or(DErr::RootError(Fe::DBufNotFound, 1, Rc::DBufNotFound(2)))?;
+            let product_table = buffer.tables.iter().find(|t| t.table_id == 4).ok_or(DErr::RootError(Fe::DBufNotFound, 1, Rc::DBufNotFound(4)))?;
+
+            let mut users = Vec::new();
+            for i in 0..user_table.row_count{
+                let row_offset = buffer.calculate_header_size() + user_table.calculate_header_size() + (i as usize * user_table.row_size as usize);
+                let row_data = &buffer.raw_values[row_offset..row_offset + user_table.row_size as usize];
+                
+                let mut idx = 0;
+                let id = u32::from_le_bytes(row_data[idx..idx+4].try_into().unwrap()); idx += 4;
+                let name_bytes = &row_data[idx..idx+50]; idx += 50;
+                let name = String::from_utf8_lossy(name_bytes).trim_end_matches('\0').to_string();
+                
+                let orders_offset = u16::from_le_bytes(row_data[idx..idx+2].try_into().unwrap()) as usize; idx += 2;
+                let orders_count = u16::from_le_bytes(row_data[idx..idx+2].try_into().unwrap()) as usize; idx += 2;
+
+                let cities_offset = u16::from_le_bytes(row_data[idx..idx+2].try_into().unwrap()) as usize; idx += 2;
+                let cities_count = u16::from_le_bytes(row_data[idx..idx+2].try_into().unwrap()) as usize; idx += 2;
+
+                let mut user_orders = Vec::new();
+                for j in orders_offset..orders_offset + orders_count {
+                    let o_row_offset = buffer.calculate_header_size() + 
+                                       user_table.calculate_size() + 
+                                       city_table.calculate_size() +
+                                       order_table.calculate_header_size() + 
+                                       (j * order_table.row_size as usize);
+                    let o_row_data = &buffer.raw_values[o_row_offset..o_row_offset + order_table.row_size as usize];
+                    
+                    let mut o_idx = 0;
+                    let o_id = u32::from_le_bytes(o_row_data[o_idx..o_idx+4].try_into().unwrap()); o_idx += 4;
+                    let o_date = u64::from_le_bytes(o_row_data[o_idx..o_idx+8].try_into().unwrap()); o_idx += 8;
+                    
+                    let products_offset = u16::from_le_bytes(o_row_data[o_idx..o_idx+2].try_into().unwrap()) as usize; o_idx += 2;
+                    let products_count = u16::from_le_bytes(o_row_data[o_idx..o_idx+2].try_into().unwrap()) as usize; o_idx += 2;
+
+                    let mut order_products = Vec::new();
+                    for k in products_offset..products_offset + products_count {
+                        let p_row_offset = buffer.calculate_header_size() + 
+                                           user_table.calculate_size() + 
+                                           city_table.calculate_size() +
+                                           order_table.calculate_size() +
+                                           product_table.calculate_header_size() + 
+                                           (k * product_table.row_size as usize);
+                        let p_row_data = &buffer.raw_values[p_row_offset..p_row_offset + product_table.row_size as usize];
+                        
+                        let mut p_idx = 0;
+                        let p_id = u32::from_le_bytes(p_row_data[p_idx..p_idx+4].try_into().unwrap()); p_idx += 4;
+                        let p_name_bytes = &p_row_data[p_idx..p_idx+50]; p_idx += 50;
+                        let p_name = String::from_utf8_lossy(p_name_bytes).trim_end_matches('\0').to_string();
+                        let p_price = f32::from_le_bytes(p_row_data[p_idx..p_idx+4].try_into().unwrap()); p_idx += 4;
+
+                        let p_city_offset = u16::from_le_bytes(p_row_data[p_idx..p_idx+2].try_into().unwrap()) as usize; p_idx += 2;
+                        let p_city_count = u16::from_le_bytes(p_row_data[p_idx..p_idx+2].try_into().unwrap()) as usize; p_idx += 2;
+                        
+                        // Origin city for product
+                        let pc_row_offset = buffer.calculate_header_size() + 
+                                            user_table.calculate_size() + 
+                                            city_table.calculate_header_size() +
+                                            (p_city_offset * city_table.row_size as usize);
+                        let pc_row_data = &buffer.raw_values[pc_row_offset..pc_row_offset + city_table.row_size as usize];
+                        let mut pc_idx = 0;
+                        let pc_id = u32::from_le_bytes(pc_row_data[pc_idx..pc_idx+4].try_into().unwrap()); pc_idx += 4;
+                        let pc_name_bytes = &pc_row_data[pc_idx..pc_idx+50]; pc_idx += 50;
+                        let pc_name = String::from_utf8_lossy(pc_name_bytes).trim_end_matches('\0').to_string();
+
+                        order_products.push(Product {
+                            id: p_id,
+                            name: p_name,
+                            price: p_price,
+                            origin_city: City { id: pc_id, name: pc_name }
+                        });
+                    }
+                    user_orders.push(Order { id: o_id, date: o_date, products: order_products });
+                }
+
+                let mut user_cities = Vec::new();
+                for j in cities_offset..cities_offset + cities_count {
+                    let c_row_offset = buffer.calculate_header_size() + 
+                                       user_table.calculate_size() + 
+                                       city_table.calculate_header_size() + 
+                                       (j * city_table.row_size as usize);
+                    let c_row_data = &buffer.raw_values[c_row_offset..c_row_offset + city_table.row_size as usize];
+                    
+                    let mut c_idx = 0;
+                    let c_id = u32::from_le_bytes(c_row_data[c_idx..c_idx+4].try_into().unwrap()); c_idx += 4;
+                    let c_name_bytes = &c_row_data[c_idx..c_idx+50]; c_idx += 50;
+                    let c_name = String::from_utf8_lossy(c_name_bytes).trim_end_matches('\0').to_string();
+                    
+                    user_cities.push(City { id: c_id, name: c_name });
+                }
+
+                users.push(User { id, name, orders: user_orders, cities: user_cities });
+            }
+            Ok(users)
+        }
+    }
+
     #[test]
     fn test_build_users(){
         let users = build_users();
-        let ub : DTableBox = Box::new(Tables::User(users));
+        let ub : DTableBox = Box::new(Tables::User(users.clone()));
         let mut buffer = DBufTOTO::new(ub,0,RollingVersion::Current,Token::None,Token::None,4).unwrap();
-        println!("{}",buffer);
-
-
+        println!("{:#}",buffer);
+        let returned_users = User::from_dbuff(&buffer).unwrap();
+        assert_eq!(users, returned_users);
     }
 }
