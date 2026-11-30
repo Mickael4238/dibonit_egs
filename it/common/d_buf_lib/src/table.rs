@@ -57,13 +57,15 @@ impl DBufTable {
     }
 
     pub fn push_header_rowvalues(&self, rv: &mut Vec<u8>) -> Re<()>{
+        let start = rv.len();
         rv.extend_from_slice(&self.table_id.to_bytes_v());
         rv.extend_from_slice(&self.row_capacity.to_bytes_v());
         rv.extend_from_slice(&self.row_size.to_bytes_v());
         rv.extend_from_slice(&(self.columns.len() as Cid).to_bytes_v());
         for col in &self.columns {
-            col.push_header_rowvalues(rv);
+            col.add_header_to_buffer(rv);
         }
+        println!("\tTABLE HEADER PUSHED from {} to {}",start,rv.len());
         Ok(())
     }
     pub fn set_table_position_for_columns (&self,tid : Tid,table_postition : Bpos){

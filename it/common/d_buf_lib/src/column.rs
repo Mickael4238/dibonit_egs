@@ -47,7 +47,6 @@ impl DColumn {
     pub fn requires_size_field(&self) -> bool {
         matches!(self, DColumn::Char(_,_) | DColumn::Ascii(_,_) | DColumn::String(_,_))
     }
-
     pub fn get_size_field(&self) -> Option<Csize> {
         match self{
             DColumn::Char(_,s) | DColumn::Ascii(_,s) | DColumn::String(_,s) => Some(*s),
@@ -81,7 +80,6 @@ impl DColumn {
             _ => None,
         } 
     }
-
     pub fn id(&self) -> Cid{match self {    // The id is not type dependant; a table can be built with 5 Booleans, each with a different id
             DColumn::Boolean(id)   => *id,
             DColumn::U8     (id)   => *id,
@@ -100,7 +98,6 @@ impl DColumn {
             DColumn::String (id,_) => *id,
             DColumn::Child  (id,_,_) => *id,
     }}
-
     pub fn to_string(&self,row : &[u8]) -> Re<String> {
         if row.len() != self.size_of() as usize{
             Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))
@@ -130,9 +127,7 @@ impl DColumn {
             })
         }
     }
-
-
-    pub fn push_header_rowvalues(&self, rv: &mut Vec<u8>) -> Re<()>{
+    pub fn add_header_to_buffer(&self, rv: &mut Vec<u8>) -> Re<()>{
         let b1 = self.type_id() << COL_TYPE_SHIFT | (self.id() >> 8) as u8;
         rv.push(b1);
         let b2 = self.id() as u8;
@@ -144,6 +139,11 @@ impl DColumn {
             rv.append(&mut child_table_position_cell.get().to_bytes_v());
         }
         Ok(())
+    }
+    pub fn add_value_to_buffer(&self,value: &dyn Any, buffer: &mut Vec<u8>)-> Re<()>  {
+        let mut vec_value = self.convert_to_bytes_dynamic(value)?;
+        if vec_value.len() != self.size_of() as usize {Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
+        else {buffer.append(&mut vec_value);Ok(())}
     }
 
     pub fn convert_to_bytes_dynamic(&self,param: &dyn Any) -> Re<Vec<u8>> {
@@ -161,47 +161,47 @@ impl DColumn {
             }
             DColumn::U16    (id)   => {
                 if let Some(num) = param.downcast_ref::<u16>() {
-                    Ok(num.to_le_bytes().to_vec())
+                    Ok(num.to_bytes_v())
                 }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
             DColumn::U32    (id)   => {
                 if let Some(num) = param.downcast_ref::<u32>() {
-                    Ok(num.to_le_bytes().to_vec())
+                    Ok(num.to_bytes_v())
                 }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
             DColumn::U64    (id)   => {
                 if let Some(num) = param.downcast_ref::<u64>() {
-                    Ok(num.to_le_bytes().to_vec())
+                    Ok(num.to_bytes_v())
                 }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
             DColumn::I8     (id)   => {
                 if let Some(num) = param.downcast_ref::<i8>() {
-                    Ok(num.to_le_bytes().to_vec())
+                    Ok(num.to_bytes_v())
                 }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
             DColumn::I16    (id)   => {
                 if let Some(num) = param.downcast_ref::<i16>() {
-                    Ok(num.to_le_bytes().to_vec())
+                    Ok(num.to_bytes_v())
                 }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
             DColumn::I32    (id)   => {
                 if let Some(num) = param.downcast_ref::<i32>() {
-                    Ok(num.to_le_bytes().to_vec())
+                    Ok(num.to_bytes_v())
                 }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
             DColumn::I64    (id)   => {
                 if let Some(num) = param.downcast_ref::<i64>() {
-                    Ok(num.to_le_bytes().to_vec())
+                    Ok(num.to_bytes_v())
                 }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
             DColumn::F32    (id)   => {
                 if let Some(num) = param.downcast_ref::<f32>() {
-                    Ok(num.to_le_bytes().to_vec())
+                    Ok(num.to_bytes_v())
                 }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
             DColumn::F64    (id)   => {
                 if let Some(num) = param.downcast_ref::<f64>() {
-                    Ok(num.to_le_bytes().to_vec())
+                    Ok(num.to_bytes_v())
                 }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
             DColumn::UtcTime(id)   => {
@@ -217,7 +217,9 @@ impl DColumn {
                 todo!()
             }
             DColumn::Child  (id,tid,tpos) => {
-                todo!()
+                if let Some(num) = param.downcast_ref::<ChildCol>() {
+                    Ok(num.to_bytes_v())
+                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
             }
         }
     }
