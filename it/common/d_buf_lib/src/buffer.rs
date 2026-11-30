@@ -1,5 +1,6 @@
 use crate::*;
-use crate::serializer::DTableBox;
+use crate::serializer::{serialize_num, DTableBox};
+use crate::table::Tid;
 
 pub type Bsize = usize;   // type of position in buffer, (must contain the maximum buffer length) Within the colum it could be replaced by the ID of the child, the index position of the child in the buffer...
 pub type Bpos = Bsize;
@@ -124,8 +125,9 @@ impl DBufTOTO {
         let rol_vers_tocken_info_size: Bsize = 1 ;
         let d_buf_id_size: Bsize = 2;
         let tokens_size =( self.app_token.size_of()  +  self.user_token.size_of() )as Bsize;
-        let nb_table_size: Bsize = size_of::<Tcapa>();
-        rol_vers_tocken_info_size + d_buf_id_size + tokens_size + nb_table_size
+        // for now there is no table info in header, we can only reach the first table (who links others)
+        //let nb_table_size: Bsize = size_of::<Tcapa>();
+        rol_vers_tocken_info_size + d_buf_id_size + tokens_size //+ nb_table_size
     }
 }
 #[cfg(test)]
