@@ -52,8 +52,8 @@ impl DBufTOTO {
             let table: DBufTable = DBufTable::new(table_id, columns,capa,false)?;
             // Collect child column IDs before pushing the table
             let child_column_ids: Vec<_> = table.columns.iter()
-                .filter(|c| c.is_child())
-                .map(|c| c.id())
+                .filter(|c| c.is_child_get_col_info().is_some())
+                .map(|c| c.cid())
                 .collect();
             self.push_table(table).d_err_map(Fe::BuildTable,1)?;
             // Process children recursively
@@ -143,7 +143,7 @@ impl fmt::Display for DBufTOTO {
                 for r in 0..t.row_count{
                     write!(f, "\r\n\t{}", r)?;
                     for c in t.columns.iter() {
-                        let end_index = start_index + c.size_of()as usize;
+                        let end_index = start_index + c.size_of_val()as usize;
                         let a = c.to_string(&self.raw_values[start_index..end_index]).unwrap();
                         write!(f, "\t{:?}",c.to_string(&self.raw_values[start_index..end_index]).unwrap())?;
                         start_index = end_index;
@@ -190,11 +190,11 @@ mod tests {
             }
         }
         fn get_val_as_byte_slice(&self, col: &DColumn,rid : Rcapa)-> Re<Vec<u8>> { //todo("check col or only id to pass")
-            match col.id() {//to_bytes_v
+            match col.cid() {//to_bytes_v
                 //    1 => col.convert_to_bytes_dynamic(&user.id).d_err_map(Fe::GetValAsByteSlice,1),
-                1 => Ok(12u32.to_bytes_v()),
+                1 => Ok(12u32.to_d_vec()),
                 2 => Ok("TOTO".to_string().to_bytes_v(col)?),
-                _ => Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.id())))
+                _ => Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
             }
         }
     }

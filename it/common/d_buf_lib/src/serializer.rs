@@ -31,13 +31,19 @@ pub trait DBuffTablesTrait{
         for rid in 0..tcapa {
             println!("\t\tROW {} PUSH {} COLUMNS]",rid,cols.len());
             for column in cols {
-                if let Some(col_tid) = column.is_child_get_table_id() {
-                    println!("\t\t\t COL {} is CHILD",column.id() );
+                if let Some((cid,col_tid,_)) = column.is_child_get_col_info() {
+                    println!("\t\t\t COL {} is CHILD",cid );
                     if let Some(col_table) = d_table.iter_mut().filter(|t|t.table_id == col_tid).last(){
                         //Getting the DTable of the child to get and increment its row count
-                        println!("\t\t\t COL {} is CHILD of {} TABLE",column.id() ,col_table.table_id);
-                        let child : ChildCol = (col_table.row_count,self.get_children_table(column.id(), rid).unwrap().get_capa());
-                        column.add_value_to_buffer(&child, rv);
+                        println!("\t\t\t COL {} is CHILD of {} TABLE",cid ,col_table.table_id);
+
+                        let mut child_col_slice = [0u8; size_of::<Rcapa>()*2];
+                        child_col_slice[..size_of::<Rcapa>()].copy_from_slice(&col_table.row_count.to_le_bytes());
+                        //todo maybe better way to get the child capa? we should already have it..
+                        child_col_slice[size_of::<Rcapa>()..].copy_from_slice(&self.get_children_table(cid, rid).unwrap().get_capa().to_le_bytes());
+
+
+                        column.add_slice_to_buffer(&child_col_slice,rv);
                         /*let child_offset_in_table = col_table.row_count;
                         //todo:there should be a faster way to do this
                         //TODO : hehe we increment for child... but not for US .... so root is not incremented...
@@ -53,7 +59,8 @@ pub trait DBuffTablesTrait{
                     }
 
                 } else {
-                    println!("{}\t{}\t{}\t{:?}pushing row value - table[{:?}], col[{}] ", rv.len(), self.get_val_as_byte_slice(column, rid)?.len(), rv.capacity(), self.get_val_as_byte_slice(column, rid)?, self.get_table_info()?, column.id());
+                    println!("{}\t{}\t{}\t{:?}pushing row value - table[{:?}], col[{}] ", rv.len(), self.get_val_as_byte_slice(column, rid)?.len(), rv.capacity(), self.get_val_as_byte_slice(column, rid)?, self.get_table_info()?, column.cid());
+                    let mut slice :&[u8];
                     rv.append(&mut self.get_val_as_byte_slice(column, rid)?);
                 }
             }
@@ -63,38 +70,134 @@ pub trait DBuffTablesTrait{
     fn push_child_rec(&self, rv: &mut Vec<u8>, cur_tid: Tid, cur_tidx : usize, d_table : &mut Vec<DBufTable>,tcapa : Rcapa, cols :&Vec<DColumn> , rec: &mut RecurseDepth)->Re<()>{
         for rid in 0..tcapa {
             for column in cols {
-                if column.is_child() {
-                    let child_table = self.get_children_table(column.id(), rid).d_err_map(Fe::BuildHeaders, 1)?;
-                    child_table.push_box_value_rec(rv,cur_tid, cur_tidx,d_table,rec)?
+                match column.is_child_get_col_info(){
+                    Some((cid,_,_)) => {
+                        let child_table = self.get_children_table(cid, rid).d_err_map(Fe::BuildHeaders, 1)?;
+                        child_table.push_box_value_rec(rv,cur_tid, cur_tidx,d_table,rec)?
+                    }
+                    None => {}
                 }
             }
         }
         Ok(())
     }
 }
-pub trait serialize_num{fn to_bytes_v(&self) -> Vec<u8>;}
-impl serialize_num for u8{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for u16{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for u32{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for u64{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for i8{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for i16{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for i32{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for i64{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for f32{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for f64{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for usize{fn to_bytes_v(&self) -> Vec<u8>{self.to_le_bytes().into()}}
-impl serialize_num for ChildCol{fn to_bytes_v(&self) -> Vec<u8>{
-    let mut v = Vec::with_capacity(size_of::<Tid>()+ size_of::<Bpos>());
-    match self{
-        (child_pos,child_count) => {
-            v.append(&mut child_pos.to_bytes_v());
-            v.append(&mut child_count.to_bytes_v());
-        }
+pub trait serialize_num{
+    /// return a typed variable from a slice, panic when the slice is too short
+    fn from_slice(slice :  &[u8]) -> Self;
+    fn to_d_vec(&self) -> Vec<u8>;
+}
+impl serialize_num for u8{
+    fn from_slice(slice :  &[u8]) ->u8{
+        slice[0]
     }
-    v
-}}
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for u16{
+    fn from_slice(slice :  &[u8]) ->u16{
+        let bytes_array: [u8; size_of::<u16>()] = slice[0..size_of::<u16>()].try_into().unwrap();
+        u16::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for u32{
+    fn from_slice(slice :  &[u8]) ->u32{
+        let bytes_array: [u8; size_of::<u32>()] = slice[0..size_of::<u32>()].try_into().unwrap();
+        u32::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for u64{
+    fn from_slice(slice :  &[u8]) ->u64{
+        let bytes_array: [u8; size_of::<u64>()] = slice[0..size_of::<u64>()].try_into().unwrap();
+        u64::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for i8{
+    fn from_slice(slice :  &[u8]) ->i8{
+        let bytes_array: [u8; size_of::<i8>()] = slice[0..size_of::<i8>()].try_into().unwrap();
+        i8::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for i16{
+    fn from_slice(slice :  &[u8]) ->i16{
+        let bytes_array: [u8; size_of::<i16>()] = slice[0..size_of::<i16>()].try_into().unwrap();
+        i16::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for i32{
+    fn from_slice(slice :  &[u8]) ->i32{
+        let bytes_array: [u8; size_of::<i32>()] = slice[0..size_of::<i32>()].try_into().unwrap();
+        i32::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for i64{
+    fn from_slice(slice :  &[u8]) ->i64{
+        let bytes_array: [u8; size_of::<i64>()] = slice[0..size_of::<f64>()].try_into().unwrap();
+        i64::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for f32{
+    fn from_slice(slice :  &[u8]) ->f32{
+        let bytes_array: [u8; size_of::<f32>()] = slice[0..size_of::<f32>()].try_into().unwrap();
+        f32::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for f64{
+    fn from_slice(slice :  &[u8]) ->f64{
+        let bytes_array: [u8; size_of::<f64>()] = slice[0..size_of::<f64>()].try_into().unwrap();
+        f64::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self)  ->  Vec<u8>{
+        self.to_le_bytes().to_vec()
+    }
+}
+impl serialize_num for usize {
+    fn from_slice(slice: &[u8]) -> usize {
+        let bytes_array: [u8; size_of::<usize>()] = slice[0..size_of::<usize>()].try_into().unwrap();
+        usize::from_le_bytes(bytes_array)
+    }
+    fn to_d_vec(&self) -> Vec<u8> {
+        self.to_le_bytes().to_vec()
+    }
+}
 
+impl serialize_num for ChildCol {
+    fn from_slice(slice: &[u8]) -> ChildCol {
+        let pos  = Rcapa::from_slice(&slice[0..size_of::<Rcapa>()]);
+        let count= Rcapa::from_slice(&slice[size_of::<Rcapa>()..size_of::<Rcapa>()*2]);
+        (pos, count)
+    }
+    fn to_d_vec(&self) -> Vec<u8> {
+        let mut v = self.0.to_le_bytes().to_vec();
+        v.append(&mut self.1.to_le_bytes().to_vec());
+        v
+    }
+}
 pub trait serialize_str {
     fn to_ascii_bytes(&self, size: usize) ->  Re<Vec<u8>>;
     fn to_char_bytes(&self, size: usize) ->   Re<Vec<u8>>;
@@ -106,7 +209,7 @@ pub trait serialize_str {
             DColumn::Ascii(_, size) => {
                 self.to_ascii_bytes(*size as usize)
             }
-            _ => {  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.id())))}
+            _ => {  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))}
         }
     }
 }
@@ -129,18 +232,32 @@ mod tests {
     use super::*;
     #[test]
     fn test_serialize_num_u8() {
-        assert_eq!(u8::to_bytes_v(&1), vec![1]);
-        assert_eq!(u8::to_bytes_v(&255), vec![255]);
+        let input :u8 = 254;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = u8::from_slice((&vec[0..]));
+        assert_eq!(input,result);
     }
+
     #[test]
     fn test_serialize_num_u32() {
-        assert_eq!(u32::to_bytes_v(&1), vec![1, 0, 0, 0]);
-        assert_eq!(u32::to_bytes_v(&u32::MAX), vec![255,255, 255,255]);
+        let input :u32 = 256;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = u32::from_slice((&vec[0..]));
+        assert_eq!(input,result);
     }
+
     #[test]
     fn test_serialize_num_u64() {
-        assert_eq!(u64::to_bytes_v(&1), vec![1, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(u64::to_bytes_v(&u64::MAX), vec![255,255, 255,255,255,255, 255,255]);
+        let input :u64 = 256;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = u64::from_slice((&vec[0..]));
+        assert_eq!(input,result);
     }
     #[test]
     fn test_serialize_str_ascii() {

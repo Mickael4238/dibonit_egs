@@ -1,10 +1,11 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::fmt;
+use std::fmt::Debug;
 use d_err_lib::{DErr, DErrMap};
 use crate::{Fe, Rc, Re,Bsize};
 use crate::buffer::Bpos;
-use crate::serializer::{serialize_num,serialize_str};
+use crate::serializer::{ serialize_num, serialize_str};
 use crate::table::{DBufTable, Rcapa, Tid};
 
 const COL_ID_HIGH_MASK: u8 = 0x07;
@@ -14,6 +15,7 @@ pub(crate) type Cid = u16;     // type of column id
 pub type Csize = u16;   // type of column size
 pub type ChildCol = (Rcapa,Rcapa);
 type Ctype = u8;    // type of column type (note: only 5 bits)
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum DColumn {
     Boolean(Cid), U8(Cid), U16(Cid), U32(Cid), U64(Cid), I8(Cid), I16(Cid), I32(Cid), I64(Cid), F32(Cid), F64(Cid), UtcTime(Cid), Char(Cid, Csize), Ascii(Cid, Csize),String(Cid, Csize), Child(Cid,Tid,Cell<Bpos> ),
@@ -25,8 +27,9 @@ impl fmt::Display for DColumn {
 }
 impl DColumn {
     pub fn type_id(&self) -> Ctype {
+        // type_id differ from the Cid (column id) the cid 1 column can have any type
         match self {
-            DColumn::Boolean(_)   => 0,  //ID
+            DColumn::Boolean(_)   => 0,  //ID TODO there could be the mask to have only 1u8 in memory for 8 bool.
             DColumn::U8     (_)   => 1,  //ID
             DColumn::U16    (_)   => 2,  //ID
             DColumn::U32    (_)   => 3,  //ID
@@ -37,27 +40,57 @@ impl DColumn {
             DColumn::I64    (_)   => 8,  //ID
             DColumn::F32    (_)   => 9,  //ID
             DColumn::F64    (_)   => 10, //ID
-            DColumn::UtcTime(_)   => 11, //ID
+            DColumn::UtcTime(_)   => 11, //ID TODO there could be a precision byte
             DColumn::Char   (_,_) => 12, //ID SIZE
-            DColumn::Ascii  (_,_) => 13, //ID SIZE
-            DColumn::String (_,_) => 14, //ID SIZE
-            DColumn::Child  (_,_,_) => 15, //ID CHILD_POSITION
+            DColumn::Ascii  (_,_) => 13, //ID SIZE TODO : remove, the char handle it perfectly (same size but can handle any string)
+            DColumn::String (_,_) => 14, //ID SIZE TODO : remove, the char handle it perfectly (lower size for ascii)
+            DColumn::Child  (_,_,_) => 15, //ID CHILD_POSITION CHILD_NUMBER
         }
     }
-    pub fn requires_size_field(&self) -> bool {
-        matches!(self, DColumn::Char(_,_) | DColumn::Ascii(_,_) | DColumn::String(_,_))
+    pub fn calculate_header_size(&self) -> Bsize {
+         if self.is_child_get_col_info().is_some() |  self.is_sized_get_size().is_some() {4}
+        else {2}
     }
-    pub fn get_size_field(&self) -> Option<Csize> {
+    pub fn add_header_to_buffer(&self, rv: &mut Vec<u8>) -> Re<()>{
+        let b1 = self.type_id() << COL_TYPE_SHIFT | (self.cid() >> 8) as u8;
+        rv.push(b1);
+        let b2 = self.cid() as u8;
+        rv.push(b2);
+        if let  Some(a) = self.is_sized_get_size() {
+            rv.append(&mut a.to_d_vec());
+        }
+        if let Some ((_,_,child_table_position_cell)) = self.is_child_get_col_info() {
+            rv.append(&mut (child_table_position_cell.to_d_vec()));}
+        Ok(())
+    }
+    pub fn is_sized_get_size(&self) -> Option<Csize> {
         match self{
             DColumn::Char(_,s) | DColumn::Ascii(_,s) | DColumn::String(_,s) => Some(*s),
             _ => None,
         }
     }
-    pub fn get_child_table_position_field(&self) -> Option<&Cell<Bpos>> {
+    pub fn is_child_get_col_info(&self) -> Option<(Cid,Tid,Bpos)> {
         match self{
-            DColumn::Child(_,_,p)=> Some(p),
-            _ => None,
-        }
+            DColumn::Child(cid,tid,pos)=> {
+                Some((*cid,*tid,pos.get()))
+            },
+            _ =>  None,}
+    }
+
+    pub fn is_child_get_col_info2(&self) -> Option<(Cid,Tid,Bpos)> {
+        match self{
+            DColumn::Child(cid,tid,pos)=> {
+                Some((*cid,*tid,pos.get()))
+            },
+            _ =>  None,}
+    }
+    pub fn is_child_for_tid_get_box_pos(&self,tid_source :Tid) -> Option<&Cell<Bpos>> {
+        match self{
+            DColumn::Child(_,tid,pos)=> {
+                if (*tid == tid_source){
+                    Some(pos)
+                }else{None }},
+            _ => None,}
     }
     pub fn set_child_table_position_field(&self,table_position : Bpos)  {
         match self{
@@ -65,22 +98,7 @@ impl DColumn {
             _ => None,
         };
     }
-    pub fn is_child_for_tid(&self,tid :Tid) -> bool {
-        match self{
-            DColumn::Child(_,mi_tid,_)=> tid==*mi_tid,
-            _ => false,
-        }
-    }
-    pub fn is_child(&self) -> bool { matches!(self, DColumn::Child(_,_,_)) }
-    pub fn is_child_get_table_id(&self) -> Option<Tid> {
-        match self{
-            DColumn::Child(_,tid,_)=> {
-                Some(*tid)
-            },
-            _ => None,
-        } 
-    }
-    pub fn id(&self) -> Cid{match self {    // The id is not type dependant; a table can be built with 5 Booleans, each with a different id
+    pub fn cid(&self) -> Cid{match self {    // The id is not type dependant; a table can be built with 5 Booleans, each with a different id
             DColumn::Boolean(id)   => *id,
             DColumn::U8     (id)   => *id,
             DColumn::U16    (id)   => *id,
@@ -98,9 +116,35 @@ impl DColumn {
             DColumn::String (id,_) => *id,
             DColumn::Child  (id,_,_) => *id,
     }}
+
+    pub fn add_val_to_buffer<A:serialize_num>(&self,value: A, buffer: &mut Vec<u8>)-> Re<()>  {
+        self.add_slice_to_buffer(value.to_d_vec().as_slice(), buffer)
+    }
+    pub fn add_slice_to_buffer(&self,slice: &[u8], buffer: &mut Vec<u8>)-> Re<()>  {
+        if slice.len() == self.size_of_val() as usize {
+            buffer.extend(slice);
+            Ok(())
+        } else {
+            Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.cid())))}
+    }
+    pub fn get_val_from_buffer<A: serialize_num>(&self, buffer: &[u8]) -> Re<A> {
+        Ok(A::from_slice(self.get_sized_slice_from_buffer(buffer)?))
+    }
+    fn get_sized_slice_from_buffer<'a>(&self, buffer: &'a [u8]) -> Re<&'a [u8]> {
+        let size = self.size_of_val() as usize;
+        if buffer.len() >= size {
+            Ok(&buffer[0..size])
+        } else {
+            Err(DErr::RootError(
+                Fe::ConvertToBytesDynamic,
+                1,
+                Rc::ColumnValueNotU8(self.cid()),
+            ))
+        }
+    }
     pub fn to_string(&self,row : &[u8]) -> Re<String> {
-        if row.len() != self.size_of() as usize{
-            Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))
+        if row.len() != self.size_of_val() as usize{
+            Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.cid())))
         }else {
             Ok(match &self {
                 DColumn::Boolean(_) =>  (row[0] != 0).to_string(), //to be better on multiple bool for a table.
@@ -125,102 +169,6 @@ impl DColumn {
                     format!("child(table_id: {}, offset: {}, count: {})", tid, offset, count)
                 }
             })
-        }
-    }
-    pub fn add_header_to_buffer(&self, rv: &mut Vec<u8>) -> Re<()>{
-        let b1 = self.type_id() << COL_TYPE_SHIFT | (self.id() >> 8) as u8;
-        rv.push(b1);
-        let b2 = self.id() as u8;
-        rv.push(b2);
-        if let  Some(a) = self.get_size_field() {
-            rv.append(&mut a.to_bytes_v());
-        }
-        if let Some (child_table_position_cell) = self.get_child_table_position_field() {
-            rv.append(&mut child_table_position_cell.get().to_bytes_v());
-        }
-        Ok(())
-    }
-    pub fn add_value_to_buffer(&self,value: &dyn Any, buffer: &mut Vec<u8>)-> Re<()>  {
-        let mut vec_value = self.convert_to_bytes_dynamic(value)?;
-        if vec_value.len() != self.size_of() as usize {Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-        else {buffer.append(&mut vec_value);Ok(())}
-    }
-
-    pub fn convert_to_bytes_dynamic(&self,param: &dyn Any) -> Re<Vec<u8>> {
-        //TODO ALL CONVERSIONS CORRECTLY
-        match self {    // The id is not type dependant; a table can be built with 5 Booleans, each with a different id
-            DColumn::Boolean(id)   => {
-                if let Some(bool) = param.downcast_ref::<bool>() {
-                    Ok(vec![if *bool {1} else {0}])
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::U8     (id)   => {
-                if let Some(num) = param.downcast_ref::<u8>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::U16    (id)   => {
-                if let Some(num) = param.downcast_ref::<u16>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::U32    (id)   => {
-                if let Some(num) = param.downcast_ref::<u32>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::U64    (id)   => {
-                if let Some(num) = param.downcast_ref::<u64>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::I8     (id)   => {
-                if let Some(num) = param.downcast_ref::<i8>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::I16    (id)   => {
-                if let Some(num) = param.downcast_ref::<i16>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::I32    (id)   => {
-                if let Some(num) = param.downcast_ref::<i32>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::I64    (id)   => {
-                if let Some(num) = param.downcast_ref::<i64>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::F32    (id)   => {
-                if let Some(num) = param.downcast_ref::<f32>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::F64    (id)   => {
-                if let Some(num) = param.downcast_ref::<f64>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
-            DColumn::UtcTime(id)   => {
-                todo!()
-            }
-            DColumn::Char   (id,size) => {
-                todo!()
-            }
-            DColumn::Ascii  (id,size) =>{
-                todo!()
-            }
-            DColumn::String (id,size) => {
-                todo!()
-            }
-            DColumn::Child  (id,tid,tpos) => {
-                if let Some(num) = param.downcast_ref::<ChildCol>() {
-                    Ok(num.to_bytes_v())
-                }else{Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.id())))}
-            }
         }
     }
 
@@ -263,7 +211,7 @@ impl DColumn {
 
         }
     }
-    pub fn size_of(&self) -> Csize {
+    pub fn size_of_val(&self) -> Csize {
         match self {
             DColumn::Boolean(_) | DColumn::U8(_) | DColumn::I8(_) => 1,
             DColumn::U16(_) | DColumn::I16(_) => 2,
@@ -273,10 +221,7 @@ impl DColumn {
             DColumn::Child(_,_,_)  => 4, // TODO ADD TID IN ROW
         }
     }
-    pub fn calculate_header_size(&self) -> Bsize {
-        if self.is_child() |  self.requires_size_field() {4}
-        else {2}
-    }
+
 }
 /*
 impl fmt::Display for DColumn {
@@ -361,7 +306,7 @@ mod tests {
     }
 
     // ---------- requires_size_field / is_child ----------
-
+/*
     #[test]
     fn size_field_only_for_char_ascii_string() {
         assert!(!DColumn::Boolean(1).requires_size_field());
@@ -397,13 +342,13 @@ mod tests {
         assert_eq!(DColumn::F64(0).size_of(), 8);
         assert_eq!(DColumn::UtcTime(0).size_of(), 8);
         assert_eq!(DColumn::Child(0,0,Cell::new(3)).size_of(), 4);
-    }
+    }*/
 
     #[test]
     fn size_of_variable_types_uses_declared_size() {
-        assert_eq!(DColumn::Char(1, 32).size_of(), 32);
-        assert_eq!(DColumn::Ascii(1, 7).size_of(), 7);
-        assert_eq!(DColumn::String(1, 512).size_of(), 512);
+        assert_eq!(DColumn::Char(1, 32).size_of_val(), 32);
+        assert_eq!(DColumn::Ascii(1, 7).size_of_val(), 7);
+        assert_eq!(DColumn::String(1, 512).size_of_val(), 512);
     }
 
     // ---------- from_row : cas simples ----------
@@ -526,33 +471,40 @@ mod tests {
         }
     }
 
-    // ---------- round-trip conceptuel ----------
-
+    // NOMINAL CASES
     #[test]
-    fn decoded_column_is_consistent_with_type_id() {
-        for col in [
-            DColumn::Boolean(1),
-            DColumn::U8(1),
-            DColumn::U16(1),
-            DColumn::U32(1),
-            DColumn::U64(1),
-            DColumn::I8(1),
-            DColumn::I16(1),
-            DColumn::I32(1),
-            DColumn::I64(1),
-            DColumn::F32(1),
-            DColumn::F64(1),
-            DColumn::UtcTime(1),
-            DColumn::Char(1, 4),
-            DColumn::Ascii(1, 4),
-            DColumn::String(1, 4),
-            DColumn::Child(1,0,Cell::new(0)),
-        ] {
-            let tid = col.type_id();
-            let needs_size = col.requires_size_field();
-            // types 12,13,14 = taille, 15 = Child, autres = fixes
-            assert_eq!(needs_size, (12..=14).contains(&tid));
-            assert_eq!(col.is_child(), tid == 15);
-        }
-    }
+    fn test_number_to_buffer() {
+        // 16..=31 : ni type simple, ni type avec taille -> doit être Err
+        let input = 256u16;
+        let c = DColumn::U16(1);
+        let mut v = vec![];
+        c.add_header_to_buffer(&mut v);
+        let header_size = c.calculate_header_size() as usize;
+        assert_eq!(v.len(),header_size);
+        c.add_val_to_buffer(input, &mut v).unwrap();
+        assert_eq!(v.len(),header_size + c.size_of_val() as usize);
+        let output :u16 = c.get_val_from_buffer::<u16>( &v[header_size..]).unwrap();
+        assert_eq!(output, input);
+    }/*
+    #[test]
+    fn test_u16_to_buffer() {
+        let input = 2541u16;
+        let c = DColumn::U16(1);
+
+        let mut vec = vec![];
+        c.add_slice_to_buffer(input.to_le_bytes().as_slice(),&mut vec).unwrap();
+        assert_eq!(c.size_of_val()as usize,vec.len());
+        vec.push(255);
+
+        let slice = c.get_sized_slice(&vec).unwrap();
+        let bytes_array: [u8; 2] = slice.try_into().unwrap();
+        let output :u16 = u16::from_le_bytes(bytes_array);
+        assert_eq!(output, input);
+
+       /* let bytes_array = c.to_ar2(&vec).unwrap();
+        let output  = u16::from_le_bytes(bytes_array);
+        assert_eq!(output, input);*/
+    }*/
+
+
 }

@@ -36,12 +36,12 @@ impl DBufTable {
         if columns.len() > MAX_COLUMN_NUM as usize { return Err(DErr::RootError(Fe::NewDBufHeader,2,Rc::ColumnCountExceeded)); }
         let mut seen_ids = HashMap::new();
         for col in &columns {
-            if seen_ids.contains_key(&col.id()) { return Err(DErr::RootError(Fe::NewDBufHeader,3,Rc::DuplicateColumnId(col.id()))); }
-            seen_ids.insert(col.id(), ());
+            if seen_ids.contains_key(&col.cid()) { return Err(DErr::RootError(Fe::NewDBufHeader,3,Rc::DuplicateColumnId(col.cid()))); }
+            seen_ids.insert(col.cid(), ());
         }
         //let row_size = columns.iter().map(|c| c.size_of()).sum();
         let row_size :Rsize = columns.iter().try_fold(0 as Rsize, |acc, c| {
-            acc.checked_add(c.size_of())
+            acc.checked_add(c.size_of_val())
                 .ok_or("Columns size overflowed Rsize limit")
         }).map_err(|_| DErr::RootError(Fe::NewDBufHeader,4,Rc::RowSizeExceeded))?;
         Ok(Self { table_id, columns, row_count: 0, row_capacity, row_size, has_index })
@@ -58,10 +58,10 @@ impl DBufTable {
 
     pub fn push_header_rowvalues(&self, rv: &mut Vec<u8>) -> Re<()>{
         let start = rv.len();
-        rv.extend_from_slice(&self.table_id.to_bytes_v());
-        rv.extend_from_slice(&self.row_capacity.to_bytes_v());
-        rv.extend_from_slice(&self.row_size.to_bytes_v());
-        rv.extend_from_slice(&(self.columns.len() as Cid).to_bytes_v());
+        rv.extend_from_slice(&self.table_id.to_d_vec());
+        rv.extend_from_slice(&self.row_capacity.to_d_vec());
+        rv.extend_from_slice(&self.row_size.to_d_vec());
+        rv.extend_from_slice(&(self.columns.len() as Cid).to_d_vec());
         for col in &self.columns {
             col.add_header_to_buffer(rv);
         }
@@ -69,8 +69,11 @@ impl DBufTable {
         Ok(())
     }
     pub fn set_table_position_for_columns (&self,tid : Tid,table_postition : Bpos){
-        self.columns.iter().filter(|c| c.is_child_for_tid(tid)).for_each(|col|{
-            col.set_child_table_position_field(table_postition);
+        self.columns.iter().for_each(|col|{
+            match col.is_child_for_tid_get_box_pos(tid) {
+                Some(pos) => {pos.set(table_postition);},
+                None => {}
+            }
         })
     }
     pub fn increment_row_count(&mut self, delta: Rcapa) {
