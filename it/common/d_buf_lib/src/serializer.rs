@@ -239,7 +239,15 @@ mod tests {
         let result  = u8::from_slice((&vec[0..]));
         assert_eq!(input,result);
     }
-
+    #[test]
+    fn test_serialize_num_u16() {
+        let input :u16 = 256;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = u16::from_slice((&vec[0..]));
+        assert_eq!(input,result);
+    }
     #[test]
     fn test_serialize_num_u32() {
         let input :u32 = 256;
@@ -249,7 +257,6 @@ mod tests {
         let result  = u32::from_slice((&vec[0..]));
         assert_eq!(input,result);
     }
-
     #[test]
     fn test_serialize_num_u64() {
         let input :u64 = 256;
@@ -257,6 +264,60 @@ mod tests {
         vec.append(& mut input.to_d_vec());
         vec.push(55);
         let result  = u64::from_slice((&vec[0..]));
+        assert_eq!(input,result);
+    }
+    #[test]
+    fn test_serialize_num_i8() {
+        let input :i8 = -54;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = i8::from_slice((&vec[0..]));
+        assert_eq!(input,result);
+    }
+    #[test]
+    fn test_serialize_num_i16() {
+        let input :i16 = -256;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = i16::from_slice((&vec[0..]));
+        assert_eq!(input,result);
+    }
+    #[test]
+    fn test_serialize_num_i32() {
+        let input :i32 = -256;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = i32::from_slice((&vec[0..]));
+        assert_eq!(input,result);
+    }
+    #[test]
+    fn test_serialize_num_i64() {
+        let input :i64 = -256;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = i64::from_slice((&vec[0..]));
+        assert_eq!(input,result);
+    }
+    #[test]
+    fn test_serialize_num_f32() {
+        let input :f32 = -256.354;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = f32::from_slice((&vec[0..]));
+        assert_eq!(input,result);
+    }
+    #[test]
+    fn test_serialize_num_f64() {
+        let input :f64 = -256.354;
+        let mut  vec = vec![];
+        vec.append(& mut input.to_d_vec());
+        vec.push(55);
+        let result  = f64::from_slice((&vec[0..]));
         assert_eq!(input,result);
     }
     #[test]

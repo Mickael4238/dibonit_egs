@@ -1288,37 +1288,37 @@ mod tests {
         fn get_val_as_byte_slice(&self, col: &DColumn,rid : Rcapa)-> Re<Vec<u8>> { //todo("check col or only id to pass")
             match self { //TODO!("use convert_to_bytes_dynamic everywhere")
                 Tables::User(dv)    => {
-                    let user = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 1, Rc::InvalidRowIndex(col.id())))?;
-                    match col.id() {//to_bytes_v
+                    let user = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 1, Rc::InvalidRowIndex(col.cid())))?;
+                    match col.cid() {//to_bytes_v
                         //    1 => col.convert_to_bytes_dynamic(&user.id).d_err_map(Fe::GetValAsByteSlice,1),
-                        1 => Ok(user.id.to_bytes_v()),
+                        1 => Ok(user.id.to_d_vec()),
                         2 => Ok(user.name.to_bytes_v(col)?),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
-                        _ => Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.id())))
+                        _ => Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
                     }
                 }
                 Tables::City(dv)    => {
-                    let city = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 1, Rc::InvalidRowIndex(col.id())))?;
-                    match col.id() {
-                        1 => Ok(city.id.to_bytes_v()),
+                    let city = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 1, Rc::InvalidRowIndex(col.cid())))?;
+                    match col.cid() {
+                        1 => Ok(city.id.to_d_vec()),
                         2 => Ok(city.name.to_bytes_v(col)?),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
-                        _ =>  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.id())))
+                        _ =>  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
                     }
                 }
                 Tables::Order(dv)   => {
-                    let order = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 3, Rc::InvalidRowIndex(col.id())))?;
-                    match col.id() {
-                        1 => Ok(order.id.to_bytes_v()),
-                        2 => Ok(order.date.to_bytes_v()),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
-                        _ =>  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.id())))
+                    let order = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 3, Rc::InvalidRowIndex(col.cid())))?;
+                    match col.cid() {
+                        1 => Ok(order.id.to_d_vec()),
+                        2 => Ok(order.date.to_d_vec()),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
+                        _ =>  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
                     }
                 }
                 Tables::Product(dv) => {
-                    let product = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 3, Rc::InvalidRowIndex(col.id())))?;
-                    match col.id() {
-                        1 => Ok(product.id.to_bytes_v()),
+                    let product = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 3, Rc::InvalidRowIndex(col.cid())))?;
+                    match col.cid() {
+                        1 => Ok(product.id.to_d_vec()),
                         2 => Ok(product.name.to_bytes_v(col)?),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
-                        3 => Ok(product.price.to_bytes_v()),
-                        _ =>  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.id())))
+                        3 => Ok(product.price.to_d_vec()),
+                        _ =>  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
                     }
                 }
             }

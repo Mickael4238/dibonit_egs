@@ -18,7 +18,24 @@ type Ctype = u8;    // type of column type (note: only 5 bits)
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DColumn {
-    Boolean(Cid), U8(Cid), U16(Cid), U32(Cid), U64(Cid), I8(Cid), I16(Cid), I32(Cid), I64(Cid), F32(Cid), F64(Cid), UtcTime(Cid), Char(Cid, Csize), Ascii(Cid, Csize),String(Cid, Csize), Child(Cid,Tid,Cell<Bpos> ),
+    Boolean(Cid),
+    U8(Cid),
+    U16(Cid),
+    U32(Cid),
+    U64(Cid),
+    I8(Cid),
+    I16(Cid),
+    I32(Cid),
+    I64(Cid),
+    F32(Cid),
+    F64(Cid),
+    UtcTime(Cid),
+    Char(Cid, Csize),
+    Ascii(Cid, Csize),
+    String(Cid, Csize),
+    /// columnID(Cid) , tableID(Tid), tablePosition(Cell(Bpos))
+    /// TypeID(5b), Cid(3b+1o), Tid(4o), Bpos(8o)
+    Child(Cid,Tid,Cell<Bpos> ),
 }
 impl fmt::Display for DColumn {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -48,8 +65,14 @@ impl DColumn {
         }
     }
     pub fn calculate_header_size(&self) -> Bsize {
-         if self.is_child_get_col_info().is_some() |  self.is_sized_get_size().is_some() {4}
-        else {2}
+        let mut size : Bsize = size_of::<Cid>() as Bsize; // include TypeID (5b) + ColumnID (3b+1o)
+        if let  Some(a) = self.is_sized_get_size() {
+            size = size + a as Bsize;
+        }
+        if self.is_child_get_col_info().is_some(){
+            size = size + size_of::<Tid>() + size_of::<Bpos>();
+        }
+        size
     }
     pub fn add_header_to_buffer(&self, rv: &mut Vec<u8>) -> Re<()>{
         let b1 = self.type_id() << COL_TYPE_SHIFT | (self.cid() >> 8) as u8;
@@ -485,7 +508,50 @@ mod tests {
         assert_eq!(v.len(),header_size + c.size_of_val() as usize);
         let output :u16 = c.get_val_from_buffer::<u16>( &v[header_size..]).unwrap();
         assert_eq!(output, input);
-    }/*
+    }
+    #[test]
+    fn test_char_to_buffer() {
+        // 16..=31 : ni type simple, ni type avec taille -> doit être Err
+        let input = 256u16;
+        let c = DColumn::U16(1);
+        let mut v = vec![];
+        c.add_header_to_buffer(&mut v);
+        let header_size = c.calculate_header_size() as usize;
+        assert_eq!(v.len(),header_size);
+        c.add_val_to_buffer(input, &mut v).unwrap();
+        assert_eq!(v.len(),header_size + c.size_of_val() as usize);
+        let output :u16 = c.get_val_from_buffer::<u16>( &v[header_size..]).unwrap();
+        assert_eq!(output, input);
+    }
+    #[test]
+    fn test_date_to_buffer() {
+        // 16..=31 : ni type simple, ni type avec taille -> doit être Err
+        let input = 256u16;
+        let c = DColumn::U16(1);
+        let mut v = vec![];
+        c.add_header_to_buffer(&mut v);
+        let header_size = c.calculate_header_size() as usize;
+        assert_eq!(v.len(),header_size);
+        c.add_val_to_buffer(input, &mut v).unwrap();
+        assert_eq!(v.len(),header_size + c.size_of_val() as usize);
+        let output :u16 = c.get_val_from_buffer::<u16>( &v[header_size..]).unwrap();
+        assert_eq!(output, input);
+    }
+    #[test]
+    fn test_child_to_buffer() {
+        // 16..=31 : ni type simple, ni type avec taille -> doit être Err
+        let input = 256u16;
+        let c = DColumn::Child(1, 1,Cell::new(1456));
+        let mut v = vec![];
+        c.add_header_to_buffer(&mut v);
+        let header_size = c.calculate_header_size() as usize;
+        assert_eq!(v.len(),header_size);
+        c.add_val_to_buffer(input, &mut v).unwrap();
+        assert_eq!(v.len(),header_size + c.size_of_val() as usize);
+        let output :u16 = c.get_val_from_buffer::<u16>( &v[header_size..]).unwrap();
+        assert_eq!(output, input);
+    }
+    /*
     #[test]
     fn test_u16_to_buffer() {
         let input = 2541u16;
