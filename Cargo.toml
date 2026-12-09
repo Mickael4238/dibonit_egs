@@ -1,7 +1,7 @@
 [workspace]
 members = [
     # IT
-    "d_hello_world" 
+    "d_hello_world",
     # DIBONIT_ESB: handle communication between all enterprise applications and services.
     #"it/dibonit_esb/d_esb_lib",     # An ESB library used by all internal RUST applications and services to connect each others
     #    "it/dibonit_esb/d_esb_srv",     # An ESB service who connects applications and services within a server (or docker) and transmits to remote instances of this same service.
@@ -17,6 +17,7 @@ members = [
     # COMMON
     #"it/common/d_err_lib",           # All common error management library
     #"it/common/d_buf_lib",           # All common buffer management library
+    "it/common/d_crypto_lib"
     #"it/common/d_utils_lib",         # All common small utils libraries
     #    "it/common/d_log_lib",          # All common log management library
     #    "it/dibonit_itt/d_cry_srv",     # Encryption services/library
