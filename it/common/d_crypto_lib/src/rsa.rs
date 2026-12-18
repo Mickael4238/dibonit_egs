@@ -19,24 +19,35 @@ pub struct RsaCrypto{
     local_private_key : RsaPrivateKey,
     algo_handler : RsaAlgoHandler,
 }
+#[derive(Debug)]
 pub struct RsaPrivateKey{
     p : PrimeNum,   // random ;  (max size)² = size_of<PrimeNum>()
     q : PrimeNum,   // random ;  (max size)² = size_of<PrimeNum>()
-    n : PrimeNum,   // p*q
+    n : BigNum,   // p*q
     d : BigNum,    // e × d ≡ 1 (mod φ(n))
 }
+#[derive(Debug)]
 pub struct RsaPublicKey{
     n : PrimeNum,   // p*q
-    e : ExpoNUm,    // exponent (chosen), should be high for example 65537
+    e : BigNum,    // exponent (chosen), should be high for example 65537
 }
 impl RsaCrypto {
     pub fn generate_keys(algo_handler : &RsaAlgoHandler) -> Option<(RsaPrivateKey,RsaPublicKey)> {
-        if RsaCrypto::validate_rsa_norm(algo_handler.norm_number) {
-            let prime_size = algo_handler.norm_number / 2; //todo check if that's exact
-            let p = PrimeNum::get_random(prime_size) as PrimeNum;
-            let q = PrimeNum::get_random(prime_size) as PrimeNum;
-            let n = p * q;
+        if !RsaCrypto::validate_rsa_norm(algo_handler.norm_number) { return None; }
+        let mut keys = RsaCrypto::generate_keys_iter(algo_handler);
+        while keys.is_none() {
+            keys = RsaCrypto::generate_keys_iter(algo_handler);
+        }
+        keys
+    }
+    pub fn generate_keys_iter(algo_handler : &RsaAlgoHandler) -> Option<(RsaPrivateKey,RsaPublicKey)> {
+        if !RsaCrypto::validate_rsa_norm(algo_handler.norm_number) { return None; }
+        let prime_size = algo_handler.norm_number / 2; //todo check if that's exact
+        let p = PrimeNum::generate_prime(prime_size) as PrimeNum;
+        let q = PrimeNum::generate_prime(prime_size) as PrimeNum;
+        if let Some ( n) = RsaCrypto::compute_and_check_n(p,q,algo_handler){
             let phi_n = RsaCrypto::euler_phi_n(p,q);
+            //let phi_n = RsaCrypto::carmichael_n(p,q);
             let e = RsaCrypto::choose_public_exposant();
             if let Some(d) = RsaCrypto::calculate_check_private_exposant(e,n,phi_n){
                 let priv_k = RsaPrivateKey { p, q,n, d, };
@@ -58,10 +69,26 @@ impl RsaCrypto {
         }else{0 as Message}
     }
     fn validate_rsa_message(&self,message :&Message) -> bool {
-        *message <= self.algo_handler.norm_number as u64
+        *message <= self.algo_handler.norm_number as BigNum
+    }
+    fn compute_and_check_n(p : PrimeNum,q:PrimeNum, algo_handler : &RsaAlgoHandler) -> Option<BigNum>{
+        if (p==q) {return None}
+        let n = p * q;
+        if size_of_val(&n) < algo_handler.norm_number as usize{
+            Some(n)
+        }else { None }
     }
     fn euler_phi_n(p : PrimeNum,q:PrimeNum) -> BigNum {
         (p - 1) * (q - 1) as BigNum
+    }//PKCS#1 v1.5 / v2.0
+    fn carmichael_n(p : PrimeNum,q:PrimeNum) -> BigNum {
+        // smaller -> faster (as safe as euler while making sure the exponent is big enough)
+        //PKCS#1 v2.1+, FIPS 186-4 / 186-5
+        let p = p as i128;
+        let q = q as i128;
+        let eg = p.extended_gcd(&q);
+        (((p-1)/eg.gcd) * (q-1)) as BigNum
+
     }
     fn validate_rsa_norm(rsa_norm: PrimeSize) -> bool {
         // rsa norm is even, and should be lower than X
@@ -70,14 +97,49 @@ impl RsaCrypto {
         rsa_norm <= 32 && rsa_norm % 2 == 0 // 4096
     }
 
-    fn choose_public_exposant() -> ExpoNUm {
-        //todo!()
+    fn choose_public_exposant() -> BigNum {
+        //todo!(65537)
         7
     }
 
 
-    fn calculate_check_private_exposant(e : ExpoNUm,n: BigNum, phi_n : BigNum) -> Option<PrimeNum> {
-        Some(103 as PrimeNum)
+    fn calculate_check_private_exposant(e : BigNum,n: BigNum, phi_n : BigNum) -> Option<PrimeNum> {
+        if e <= 1 || phi_n <= 1 || n <= phi_n {
+            return None;                // Err("Invalid RSA parameters.");
+        }
+        let ext_gc= e.extended_gcd(&phi_n); // modular inverse -> Option<BigInt>  e.modinv(&phi_n)
+        if ext_gc.gcd != 1 {
+            return None;                //return Err("Error: e and phi(n) are not coprime (GCD != 1).");
+        }
+        let d = ext_gc.x.rem_euclid(phi_n) as BigNum;  // Normalize `d` into the positive range [0, phi(n) - 1]
+
+        //(e * d) % phi_n =  (E%phi_n * d%phi_n)%phi_n (maths)
+        if (e.rem_euclid(phi_n)* d.rem_euclid(phi_n)).rem_euclid(phi_n) != 1 {
+            return None; //return Err("Validation failed: (e * d) mod phi(n) != 1.");
+        }
+        // 5. Security validation: prevent Wiener's small private exponent attack
+        if RsaCrypto::check_wiener_attack_protection(d, n) {
+            return None; //return Err("Security error: private exponent d is too small (vulnerable to Wiener's attack).");
+        }
+
+        Some(d)
+    }
+    /// Checks if the private exponent `d` is vulnerable to Wiener's attack: d < (1/3) * n^(1/4).
+    ///  norms as standard FIPS 186-4 / 186-5 du NIST
+    /// Uses integer arithmetic to avoid floating-point precision issues:
+    /// d < (1/3) * n^(1/4)  <=>  81 * d^4 < n  <=>  9 * d^2 <= isqrt(n)
+    fn check_wiener_attack_protection(d: BigNum,n:BigNum) -> bool{
+        // Use checked arithmetic to safely handle large values of `d` without overflowing.
+        // If 9 * d^2 overflows i128, `d` is definitely large enough to be safe.
+        let d_squared = match d.checked_mul(d) {
+            Some(val) => val,
+            None => return false,
+        };
+        let nine_d_squared = match d_squared.checked_mul(9) {
+            Some(val) => val,
+            None => return false,
+        };
+        nine_d_squared <= n.isqrt()
     }
 }
 trait RandomPrimeMR {
@@ -89,9 +151,10 @@ trait RandomPrimeMR {
 }
 trait BigNumMaths{
     fn mod_pow(base: Self, exp: Self, modulus : Self) -> Self;
-
+    fn extended_gcd(a: Self, b: Self) -> (BigNum, BigNum, Self);
 }
 impl BigNumMaths for BigNum {
+    /// (base^exp) mod (modulus)
     fn mod_pow(base: BigNum, mut exp: BigNum, modulus : BigNum) -> BigNum {
         let mut result: u128 = 1;
         let mut b = base as u128 % modulus as u128;
@@ -104,6 +167,26 @@ impl BigNumMaths for BigNum {
             exp >>= 1;
         }
         result as BigNum
+    }
+    /// Computes the GCD and Bézout coefficients (u, v) such that: a*u + b*v = = gcd(a, b) => Extended Euclidean Algorithm
+    fn extended_gcd(a: BigNum, b: BigNum) -> (BigNum, BigNum, BigNum) {
+        let (mut r, mut r_suiv) = (a, b);
+        let (mut u, mut u_suiv) = (1, 0);
+        let (mut v, mut v_suiv) = (0, 1);
+
+        while r_suiv != 0 {
+            let quotient = r / r_suiv;
+            let temp_r = r - quotient * r_suiv;
+            r = r_suiv;
+            r_suiv = temp_r;
+            let temp_u = u - quotient * u_suiv;
+            u = u_suiv;
+            u_suiv = temp_u;
+            let temp_v = v - quotient * v_suiv;
+            v = v_suiv;
+            v_suiv = temp_v;
+        }
+        (r, u, v)
     }
 }
 impl RandomPrimeMR for PrimeNum{
@@ -123,18 +206,18 @@ impl RandomPrimeMR for PrimeNum{
             return 0;
         }
         let r = getrandom::u64().unwrap_or(0);
-        (r % size as PrimeNum ) as PrimeNum
+        (r % size as u64  ) as PrimeNum
     }
     fn is_prime_check_small_primes(&mut self) -> bool {
-        if *self  < 2 {
+        if *self  <= 2 {
             *self = 0;
             return false;
         }
         // 1. Fast pre-check using small primes
-        const SMALL_PRIMES: [u64; 12] =[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]; // todo("WHEN BIG NUM WILL BE DIFFERENT, WE NEED TO ADAPT")
+        const SMALL_PRIMES: [i64; 12] =[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]; // todo("WHEN BIG NUM WILL BE DIFFERENT, WE NEED TO ADAPT")
         for &p in &SMALL_PRIMES {
             if *self == p { return true; }
-            if self.is_multiple_of(p) {  // todo("WHEN BIG NUM WILL BE DIFFERENT, WE NEED TO ADAPT : implementing is_multiple_of for BIGNUM")
+            if self.is_multiple_of(&p) {  // todo("WHEN BIG NUM WILL BE DIFFERENT, WE NEED TO ADAPT : implementing is_multiple_of for BIGNUM")
                 *self = 0;
                 return false;
             }
@@ -150,7 +233,7 @@ impl RandomPrimeMR for PrimeNum{
         // 3. Test only 7 deterministic bases
         // note for 2^32 use 2, 7, 61
         //      for 2^64 use 2, 325, 9375, 28178, 450775, 9780504, 1795265022
-        const BASES: [u64; 7] = [2, 325, 9375, 28178, 450775, 9780504, 1795265022];  // todo("WHEN BIG NUM WILL BE DIFFERENT, WE NEED TO ADAPT")
+        const BASES: [i64; 7] = [2, 325, 9375, 28178, 450775, 9780504, 1795265022];  // todo("WHEN BIG NUM WILL BE DIFFERENT, WE NEED TO ADAPT")
         for &a in &BASES {
             // Skip if 'a' is a multiple of 'n' (handles edge cases when n < largest base)
             if a % *self == 0 {
@@ -170,7 +253,7 @@ impl RandomPrimeMR for PrimeNum{
         }
         for _ in 1..s {
             // Use u128 to prevent overflow when squaring large u64 numbers
-            x = ((x as u128 * x as u128) % *self as u128) as u64;
+            x = ((x as i128 * x as i128) % *self as i128) as BigNum;
             if x == *self - 1 {
                 return true;
             }
@@ -279,13 +362,33 @@ mod tests {
         for i in 0 ..500 {
             let a = PrimeNum::generate_prime(PrimeSize::MAX);
             assert!(a <= PrimeSize::MAX as BigNum);
+            println!("{:?}", a);
+            assert_ne!(a%2 ,0)
         }
         for i in 0 ..500 {
             let a = PrimeNum::generate_prime(5);
             assert!(a >= 2);
+            println!("{:?}", a);
+            assert_ne!(a%2 ,0)
         }
     }
+
     #[test]
+    fn test_calculate_check_private_exposant(){
+        assert_eq!(RsaCrypto::calculate_check_private_exposant(7,65,40).unwrap(),23)
+    }
+
+    #[test]
+    fn test_calculate_check_private_exposant_err_coprime(){
+        assert_eq!(RsaCrypto::calculate_check_private_exposant(8,26,12),None)
+    }
+    #[test]
+    fn test_calculate_check_private_exposant_err_too_low(){
+        assert_eq!(RsaCrypto::calculate_check_private_exposant(1,26,12),None);
+        assert_eq!(RsaCrypto::calculate_check_private_exposant(7,1,12),None);
+        assert_eq!(RsaCrypto::calculate_check_private_exposant(7,26,27),None);
+    }
+
     fn basic_crypto() {
         let algo_handler = RsaAlgoHandler{
             norm_number: 32,
@@ -295,6 +398,10 @@ mod tests {
         };
         let (alice_private_key,alice_public_key) = RsaCrypto::generate_keys(&algo_handler).unwrap();
         let (bob_private_key,bob_public_key) = RsaCrypto::generate_keys(&algo_handler).unwrap();
+
+        println!("bob_public_key {:?}" ,bob_public_key);
+        println!("bob_private_key {:?}" ,bob_private_key);
+
         let alice_server_rsa = RsaCrypto{
             distant_public_key: bob_public_key,
             local_private_key: alice_private_key,
@@ -308,11 +415,20 @@ mod tests {
         let alice_message = algo_handler.norm_number as Message; // let's say that alice wants to send the biggest number possible
         if let Some((alice_signature,alice_encrypted)) = alice_server_rsa.encrypt_sign(alice_message){
             let bob_message_from_alice = bob_server_rsa.decrypt_when_sign_valid(alice_signature,alice_encrypted);
+
+            println!("alice_encrypted {:?}" ,alice_encrypted);
+            println!("alice_message: {:?}", alice_message);
+            println!("bob_message_from_alice: {:?}", bob_message_from_alice);
             assert_eq!(alice_message, bob_message_from_alice);
         }else{
             // would happen when alice send a message > algo_handler.norm_number
             panic!();
         }
     }
+    #[test]
+    fn test_basic_crypto() {
+        for i in 0 ..5 {basic_crypto()}
+    }
+
 }
 
