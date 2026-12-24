@@ -1,0 +1,10 @@
+[workspace]
+members = [
+    # COMMON
+    "it/common/d_err_lib",           # All common error management library
+    "it/common/d_err_derive",
+]
+resolver = "2"
+
+# Optional: external dependencies
+[workspace.dependencies]

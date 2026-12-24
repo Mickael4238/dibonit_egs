@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="ALL" />
+  </component>
+  <component name="CargoProjects">
+    <cargoProject FILE="$PROJECT_DIR$/Cargo.toml">
+      <package file="$PROJECT_DIR$/it/common/d_err_derive">
+        <feature name="default" enabled="true" />
+      </package>
+      <package file="$PROJECT_DIR$/it/common/d_err_lib">
+        <feature name="default" enabled="true" />
+      </package>
+    </cargoProject>
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="bae97b09-cfda-42d6-8dd3-22a0d08c3280" name="Changes" comment="" />
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="ExecutionTargetManager" SELECTED_TARGET="RsBuildProfile:test" />
+  <component name="FileTemplateManagerImpl">
+    <option name="RECENT_TEMPLATES">
+      <list>
+        <option value="Rust File" />
+      </list>
+    </option>
+  </component>
+  <component name="MacroExpansionManager">
+    <option name="directoryName" value="YM2z6ZUZ" />
+  </component>
+  <component name="NextEditCompletionFeaturesState">
+    <decayedCancelled>
+      <entry key="MS100" value="1.000000000388868" />
+      <entry key="MS500" value="1.0131208045795228" />
+      <entry key="S2" value="1.3396741218866712" />
+      <entry key="S5" value="1.7168181288908078" />
+      <entry key="S10" value="2.066891923060994" />
+      <entry key="S30" value="2.5699912263286886" />
+      <entry key="S60" value="2.7791682564314404" />
+      <entry key="M2" value="3.2521656818199576" />
+      <entry key="M5" value="6.465054569705954" />
+      <entry key="M10" value="12.13775121322489" />
+      <entry key="M15" value="17.665293894658436" />
+      <entry key="M30" value="35.24515853365268" />
+      <entry key="H1" value="61.29366503497471" />
+      <entry key="H2" value="85.66683613992919" />
+      <entry key="H4" value="102.64483518351734" />
+      <entry key="D1" value="120.08957865132292" />
+      <entry key="W1" value="123.43207247146456" />
+    </decayedCancelled>
+    <decayedSelected>
+      <entry key="MS100" value="0.0" />
+      <entry key="MS500" value="0.0" />
+      <entry key="S2" value="1.0436906919894639E-192" />
+      <entry key="S5" value="1.6122364073379184E-77" />
+      <entry key="S10" value="4.015266376391384E-39" />
+      <entry key="S30" value="1.5894179767079024E-13" />
+      <entry key="S60" value="3.9867505273190854E-7" />
+      <entry key="M2" value="6.314072004118327E-4" />
+      <entry key="M5" value="0.05249570977952708" />
+      <entry key="M10" value="0.22911942252791892" />
+      <entry key="M15" value="0.3744334194279573" />
+      <entry key="M30" value="0.611909649726132" />
+      <entry key="H1" value="0.7822465402455486" />
+      <entry key="H2" value="0.884447025121092" />
+      <entry key="H4" value="0.9404504373549366" />
+      <entry key="D1" value="0.9898194545401485" />
+      <entry key="W1" value="0.9985392505579914" />
+    </decayedSelected>
+    <decayedShown>
+      <entry key="MS100" value="0.8705505635749339" />
+      <entry key="MS500" value="0.9849310804874037" />
+      <entry key="S2" value="1.3271715176432837" />
+      <entry key="S5" value="1.7094937049050971" />
+      <entry key="S10" value="2.062342772443089" />
+      <entry key="S30" value="2.56809912502443" />
+      <entry key="S60" value="2.778148680095919" />
+      <entry key="M2" value="3.2521831196181648" />
+      <entry key="M5" value="6.5163720115864265" />
+      <entry key="M10" value="12.364496351921101" />
+      <entry key="M15" value="18.03648143244941" />
+      <entry key="M30" value="35.85248235289398" />
+      <entry key="H1" value="62.07144530082795" />
+      <entry key="H2" value="86.54805981050029" />
+      <entry key="H4" value="103.5833349374034" />
+      <entry key="D1" value="121.079015614231" />
+      <entry key="W1" value="124.43055551970156" />
+    </decayedShown>
+  </component>
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;Cargo.Test d_err.executor&quot;: &quot;Run&quot;,
+    &quot;Cargo.Test lib.executor&quot;: &quot;Run&quot;,
+    &quot;last_opened_file_path&quot;: &quot;/run/media/mickael4238/DataW/DEV_PROJECTS/RUST/dibonit_egs/Cargo.toml&quot;,
+    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
+    &quot;org.rust.cargo.project.model.PROJECT_DISCOVERY&quot;: &quot;true&quot;,
+    &quot;org.rust.cargo.project.model.impl.CargoExternalSystemProjectAware.subscribe.first.balloon&quot;: &quot;&quot;
+  }
+}</component>
+  <component name="RunManager" selected="Cargo.Test lib">
+    <configuration name="Test d_err" type="CargoCommandRunConfiguration" factoryName="Cargo Command" temporary="true">
+      <option name="command" value="test --package d_err_lib --lib -- d_err" />
+      <option name="workingDirectory" value="file://$PROJECT_DIR$" />
+      <envs />
+      <option name="emulateTerminal" value="true" />
+      <option name="channel" value="DEFAULT" />
+      <option name="requiredFeatures" value="true" />
+      <option name="allFeatures" value="false" />
+      <option name="withSudo" value="false" />
+      <option name="buildTarget" value="REMOTE" />
+      <option name="backtrace" value="SHORT" />
+      <option name="isRedirectInput" value="false" />
+      <option name="redirectInputPath" value="" />
+      <method v="2">
+        <option name="CARGO.BUILD_TASK_PROVIDER" enabled="true" />
+      </method>
+    </configuration>
+    <configuration name="Test lib" type="CargoCommandRunConfiguration" factoryName="Cargo Command" temporary="true">
+      <option name="buildProfileId" value="test" />
+      <option name="command" value="test --package d_err_lib --lib" />
+      <option name="workingDirectory" value="file://$PROJECT_DIR$" />
+      <envs />
+      <option name="emulateTerminal" value="true" />
+      <option name="channel" value="DEFAULT" />
+      <option name="requiredFeatures" value="true" />
+      <option name="allFeatures" value="false" />
+      <option name="withSudo" value="false" />
+      <option name="buildTarget" value="REMOTE" />
+      <option name="backtrace" value="SHORT" />
+      <option name="isRedirectInput" value="false" />
+      <option name="redirectInputPath" value="" />
+      <method v="2">
+        <option name="CARGO.BUILD_TASK_PROVIDER" enabled="true" />
+      </method>
+    </configuration>
+    <recent_temporary>
+      <list>
+        <item itemvalue="Cargo.Test lib" />
+        <item itemvalue="Cargo.Test d_err" />
+      </list>
+    </recent_temporary>
+  </component>
+  <component name="RustProjectSettings">
+    <option name="toolchainHomeDirectory" value="$USER_HOME$/.cargo/bin" />
+  </component>
+  <component name="TaskManager">
+    <servers />
+  </component>
+</project>
