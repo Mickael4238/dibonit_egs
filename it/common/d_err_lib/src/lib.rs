@@ -24,11 +24,14 @@ pub enum DErr<FT: FnTransit, RC: RootCause,MP :ModulePass> {
 impl<FT: FnTransit, RC: RootCause, MP : ModulePass> DErr<FT, RC, MP> {
     pub fn to_string_rec(&self) -> String {
         match self {
-            Self::RootError(f, id, e) => format!("{:?}[{}]=>{:?}", f, id, e),
-
-            Self::TransitError(f, id, e) => format!("{:?}[{}]=>{:?}", f, id, e),
+            Self::RootError(f, id, e) =>{
+                format!("{:?}[{}]=>{:?}", f, id, e)
+            },
+            Self::TransitError(f, id, e) => {
+                format!("{:?}[{}]~>{}", f, id, e.to_string_rec())
+            },
             Self::PassError(f, id, cause,mp) => {
-                format!("{:?}{:?}[{}]/{}", mp,f, id, cause.to_string_rec())
+                format!("{:?}->{:?}[{}]/{}", mp,f, id, cause.to_string_rec())
             }
         }
     }
@@ -166,7 +169,7 @@ mod tests {
         let err = crate_b::boot_app().unwrap_err();
 
         // Vérifie toute la trace : Crate B (20) -> Crate B (10) -> Crate A (2) => Cause
-        let expected = "BootApp[20]/LoadSettings[10]/ParseHeader[2]=>Corrupted";
+        let expected = "BootApp[20]~>A->LoadSettings[10]/ParseHeader[2]=>Corrupted";
         assert_eq!(err.to_string_rec(), expected);
         assert_eq!(err.to_string(), expected); // Vérifie aussi impl Display
     }
