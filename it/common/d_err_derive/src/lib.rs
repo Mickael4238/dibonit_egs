@@ -17,6 +17,14 @@ pub fn derive_root_cause(input: TokenStream) -> TokenStream {
         .parse()
         .unwrap()
 }
+#[proc_macro_derive(ModulePass)]
+pub fn derive_module_pass(input: TokenStream) -> TokenStream {
+    let src = input.to_string();
+    let name = extract_type_name(&src);
+    format!("impl ::d_err_lib::ModulePass for {name} {{}}")
+        .parse()
+        .unwrap()
+}
 
 fn extract_type_name(src: &str) -> String {
     let mut tokens = src.split_whitespace();
