@@ -2,7 +2,8 @@
 members = [
     # COMMON
     "it/common/d_err_lib",           # All common error management library
-    "it/common/d_err_derive",
+        "it/common/d_err_derive",
+    "it/common/d_crypto_lib",        # Common crypto (encrypt/decrypt/sign) with different algo
 ]
 resolver = "2"
 

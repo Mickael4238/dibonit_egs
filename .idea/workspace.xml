@@ -5,6 +5,9 @@
   </component>
   <component name="CargoProjects">
     <cargoProject FILE="$PROJECT_DIR$/Cargo.toml">
+      <package file="$PROJECT_DIR$/it/common/d_crypto_lib">
+        <feature name="default" enabled="true" />
+      </package>
       <package file="$PROJECT_DIR$/it/common/d_err_derive">
         <feature name="default" enabled="true" />
       </package>
