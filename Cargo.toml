@@ -4,6 +4,10 @@ members = [
     "it/common/d_err_lib",           # All common error management library
         "it/common/d_err_derive",
     "it/common/d_crypto_lib",        # Common crypto (encrypt/decrypt/sign) with different algo
+    # DIBONIT_ESB: handle communication between all enterprise applications and services.
+    "it/dibonit_esb/d_esb_lib",     # An ESB library used by all internal RUST applications and services to connect each others
+        "it/dibonit_esb/d_esb_srv",     # An ESB service who connects applications and services within a server (or docker) and transmits to remote instances of this same service.
+    #    "it/dibonit_esb/d_esb_con",     # A connector service who can connect all external applications and services to link them to the dibonit_esb. (SECS, MODBUS, TCP, WEB SERVICES, APIs...)
 ]
 resolver = "2"
 
