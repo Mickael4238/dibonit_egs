@@ -1,0 +1,9 @@
+[package]
+name = "d_buffer_lib"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+d_err_lib = { path = "../d_err_lib" }
+d_utils_lib = { path = "../d_utils_lib" }
+bytemuck = "1.25.2"
