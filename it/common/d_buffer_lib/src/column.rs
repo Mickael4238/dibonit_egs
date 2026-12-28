@@ -87,8 +87,8 @@ impl DColumn {
     }
     pub fn calculate_header_size(&self) -> Bsize {
         let mut size : Bsize = size_of::<Cid>() as Bsize; // include TypeID (5b) + ColumnID (3b+1o)
-        if let  Some(a) = self.is_sized_get_size() {
-            size = size + a as Bsize;
+        if self.is_sized_get_size().is_some() {
+            size = size + size_of::<Csize>() as Bsize;
         }
         if self.is_child_get_col_info().is_some(){
             size = size + size_of::<Tid>() + size_of::<Bpos>();
@@ -103,7 +103,8 @@ impl DColumn {
         if let  Some(a) = self.is_sized_get_size() {
             rv.append(&mut a.to_d_vec());
         }
-        if let Some ((_,_,child_table_position_cell)) = self.is_child_get_col_info() {
+        if let Some ((_,tid,child_table_position_cell)) = self.is_child_get_col_info() {
+            rv.append(&mut tid.to_d_vec());
             rv.append(&mut (child_table_position_cell.to_d_vec()));}
         Ok(())
     }
@@ -557,7 +558,7 @@ mod tests {
     #[test]
     fn test_child_to_buffer() {
         // 16..=31 : ni type simple, ni type avec taille -> doit être Err
-        let input = 256u16;
+        let input: ChildCol = (256, 512);
         let c = DColumn::Child(1, 1,Cell::new(1456));
         let mut v = vec![];
         c.add_header_to_buffer(&mut v);
@@ -565,7 +566,7 @@ mod tests {
         assert_eq!(v.len(),header_size);
         c.add_val_to_buffer(input, &mut v).unwrap();
         assert_eq!(v.len(),header_size + c.size_of_val() as usize);
-        let output :u16 = c.get_val_from_buffer::<u16>( &v[header_size..]).unwrap();
+        let output :ChildCol = c.get_val_from_buffer::<ChildCol>( &v[header_size..]).unwrap();
         assert_eq!(output, input);
     }
     /*

@@ -40,8 +40,10 @@ pub trait DBuffTablesTrait{
             let (table_id, cols) = self.get_table_info().pass(Fe::PushBoxValueRec,1,ModulePass::Lib)?;
             let tcapa = self.get_capa();//shoould maybe be get count... as the capa for a table is the sum of all the counts for each childs of the same table
             println!("push_box_value_rec {}[{}] on table[{}]",cur_tid,rec,d_table[cur_tidx]);
-            if rec.is_first_call() {d_table[cur_tidx].increment_row_count(tcapa);}
-            if (table_id == cur_tid){ self.push_rowvalues(rv,d_table,tcapa,&cols).transit(Fe::PushBoxValueRec,2)?;}
+            if (table_id == cur_tid){
+                d_table[cur_tidx].increment_row_count(tcapa);
+                self.push_rowvalues(rv,d_table,tcapa,&cols).transit(Fe::PushBoxValueRec,2)?;
+            }
             println!("ON EST SORTIS...");
             // Process children recursively even if the table is not the current one... because a child of a child could be the current table!
             self.push_child_rec(rv,cur_tid,cur_tidx,d_table,tcapa,&cols,&mut next_rec).transit(Fe::PushBoxValueRec,3)
