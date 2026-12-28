@@ -1,6 +1,29 @@
-use crate::*;
-use crate::serializer::{serialize_num, DTableBox};
-use crate::table::Tid;
+use d_err_lib::{DErr, FnTransit, ResultExt, RootCause};
+use d_utils_lib::d_recurse_lib::RecurseDepth;
+use crate::serializer::DTableBox;
+use crate::table::{DBufTable, Rcapa};
+use crate::{RollingVersion, Token, ModulePass};
+#[cfg(test)]
+use std::fmt;
+
+#[derive(Debug, FnTransit)]
+pub enum Fe {
+    NewDBuf,
+    NewBasic,
+    FromBytes,
+    BuildTables,
+    BuildTablesRec,
+    PushTable,
+    BuildRowValues,
+}
+
+#[derive(Debug, RootCause)]
+pub enum Rc {
+    BufferTooSmall,
+    CapacityExceeded,
+}
+
+pub type Re<T> = Result<T, DErr<Fe, Rc, ModulePass>>;
 
 pub type Bsize = usize;   // type of position in buffer, (must contain the maximum buffer length) Within the colum it could be replaced by the ID of the child, the index position of the child in the buffer...
 pub type Bpos = Bsize;
@@ -20,47 +43,47 @@ pub struct DBufTOTO {
 impl DBufTOTO {
     pub fn new(structure :DTableBox,d_buf_id : u16, rolling_version : RollingVersion, app_token :Token, user_token :Token, max_depth: u8 ) -> Re<Self> {
         let mut myself =  DBufTOTO{d_buf_id,rolling_version,app_token,user_token,tables: vec![], raw_values: vec![] };
-        myself.build_tables(&structure,max_depth).d_err_map(Fe::NewDBuf,1)?;
+        myself.build_tables(&structure,max_depth).transit(Fe::NewDBuf,1)?;
         Ok(myself)
     }
     pub fn new_basic(structure : DTableBox,max_depth : u8) -> Re<Self> {
-        DBufTOTO::new(structure, 1,RollingVersion::Current, Token::None, Token::None, max_depth).d_err_map(Fe::NewDBuf,1)
+        DBufTOTO::new(structure, 1,RollingVersion::Current, Token::None, Token::None, max_depth).transit(Fe::NewBasic,1)
     }
     pub fn from_bytes(bytes: Vec<u8>) -> Re<DBufTOTO> {
         //todo read th child  headers, create a specific function in the builder? in the table?
-        let tables = vec![DBufTable::from_bytes(&bytes)?,];
+        let tables = vec![DBufTable::from_bytes(&bytes).pass(Fe::FromBytes,1,ModulePass::Table)?];
         let table_size = tables[0].calculate_header_size();
-        if bytes.len() < table_size { return Err(DErr::RootError(Fe::FromBytesDBuf, 1, Rc::BufferTooSmall)); }
+        if bytes.len() < table_size { return Err(DErr::RootError(Fe::FromBytes, 2, Rc::BufferTooSmall)); }
         let expected_data_size = tables[0].row_count as usize * tables[0].row_size as usize;
         let actual_data_size = bytes.len() - table_size;
-        if actual_data_size < expected_data_size { return Err(DErr::RootError(Fe::FromBytesDBuf, 2, Rc::BufferTooSmall)); }
+        if actual_data_size < expected_data_size { return Err(DErr::RootError(Fe::FromBytes, 3, Rc::BufferTooSmall)); }
         let  rolling_version = RollingVersion::Current; //todo!()
         Ok(DBufTOTO { d_buf_id: 0, rolling_version ,app_token:Token::None, user_token: Token::None, tables,  raw_values: bytes })
     }
     pub fn build_tables(&mut self, table_in: &DTableBox,max_depth :u8) -> Re<()> {
-        self.build_tables_rec(table_in,&mut RecurseDepth::new(max_depth)).unwrap();
+        self.build_tables_rec(table_in,&mut RecurseDepth::new(max_depth)).transit(Fe::BuildTables,1)?;
         self.set_tables_positions();
-        self.build_rowvalues(table_in,max_depth).unwrap();
+        self.build_rowvalues(table_in,max_depth).transit(Fe::BuildTables,2)?;
         Ok(())
     }
 
     fn build_tables_rec(&mut self, table_in: &DTableBox, rec: &RecurseDepth) -> Re<()> {
         if let Some (next_rec) = rec.go_down_rec() {
             // Use instance method (delegates to static internally, no instance data used)
-            let (table_id, columns) = table_in.get_table_info().d_err_map(Fe::BuildHeaders,1)?;
+            let (table_id, columns) = table_in.get_table_info().pass(Fe::BuildTablesRec,1,ModulePass::Lib)?;
             let capa = table_in.get_capa();
-            let table: DBufTable = DBufTable::new(table_id, columns,capa,false)?;
+            let table: DBufTable = DBufTable::new(table_id, columns,capa,false).pass(Fe::BuildTablesRec,2,ModulePass::Table)?;
             // Collect child column IDs before pushing the table
             let child_column_ids: Vec<_> = table.columns.iter()
                 .filter(|c| c.is_child_get_col_info().is_some())
                 .map(|c| c.cid())
                 .collect();
-            self.push_table(table).d_err_map(Fe::BuildTable,1)?;
+            self.push_table(table).transit(Fe::BuildTablesRec,3)?;
             // Process children recursively
             for cid in child_column_ids {
                 for rid in 0..capa {
-                    let child_table = table_in.get_children_table(cid,rid).d_err_map(Fe::BuildHeaders,1)?;
-                    self.build_tables_rec(&child_table,&next_rec).d_err_map(Fe::BuildTable,1)?;
+                    let child_table = table_in.get_children_table(cid,rid).pass(Fe::BuildTablesRec,4,ModulePass::Lib)?;
+                    self.build_tables_rec(&child_table,&next_rec).transit(Fe::BuildTablesRec,5)?;
                 }
             }
             Ok(())
@@ -101,8 +124,8 @@ impl DBufTOTO {
         let mut rec = &mut RecurseDepth::new(max_depth);
         for (tid,tidx) in tables_ids {
             println!("BUFFER PUSH TABLE {}.{}",tidx,tid);
-            self.tables[tidx].push_header_rowvalues(&mut self.raw_values)?;
-            table_in.push_box_value_rec(&mut self.raw_values,tid,tidx,&mut self.tables,rec.iter_on_same())?;
+            self.tables[tidx].push_header_rowvalues(&mut self.raw_values).pass(Fe::BuildRowValues,1,ModulePass::Table)?;
+            table_in.push_box_value_rec(&mut self.raw_values,tid,tidx,&mut self.tables,rec.iter_on_same()).pass(Fe::BuildRowValues,2,ModulePass::Serializer)?;
         }
         Ok(())
     }
@@ -144,8 +167,8 @@ impl fmt::Display for DBufTOTO {
                     write!(f, "\r\n\t{}", r)?;
                     for c in t.columns.iter() {
                         let end_index = start_index + c.size_of_val()as usize;
-                        let a = c.to_string(&self.raw_values[start_index..end_index]).unwrap();
-                        write!(f, "\t{:?}",c.to_string(&self.raw_values[start_index..end_index]).unwrap())?;
+                        let row_slice = self.raw_values.get(start_index..end_index).ok_or(fmt::Error)?;
+                        write!(f, "\t{:?}",c.to_string(row_slice).map_err(|_| fmt::Error)?)?;
                         start_index = end_index;
                     }
                 }
@@ -157,12 +180,11 @@ impl fmt::Display for DBufTOTO {
 
 #[cfg(test)]
 mod tests {
-    use std::rc;
-    use d_err_lib::DErr;
+    use d_err_lib::{DErr, ResultExt};
     use d_utils_lib::d_rolling_version::RollingVersion;
     use d_utils_lib::d_token::Token;
     use crate::column::{Cid, DColumn};
-    use crate::{Fe, Rc, Re};
+    use crate::{Fe, Rc, Re, ModulePass};
     use crate::buffer::{Bsize, DBufTOTO};
     use crate::serializer::{serialize_num, DBuffTablesTrait, DTableBox, serialize_str};
     use crate::table::{Rcapa, Tid};
@@ -193,8 +215,8 @@ mod tests {
             match col.cid() {//to_bytes_v
                 //    1 => col.convert_to_bytes_dynamic(&user.id).d_err_map(Fe::GetValAsByteSlice,1),
                 1 => Ok(12u32.to_d_vec()),
-                2 => Ok("TOTO".to_string().to_bytes_v(col)?),
-                _ => Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
+                2 => Ok("TOTO".to_string().to_bytes_v(col).pass(Fe::GetValAsByteSlice,1,ModulePass::Serializer)?),
+                _ => Err(DErr::RootError(Fe::GetValAsByteSlice, 2, Rc::ColumnNotRow(col.cid())))
             }
         }
     }

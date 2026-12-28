@@ -6,32 +6,40 @@ mod column;
 mod serializer;
 mod buffer_unsafe;
 
-use buffer::{DBufTOTO, Bsize, Rsize};
-
-use table::DBufTable;
-use column::{DColumn,Cid};
-use d_err_lib::*;
-use d_utils_lib::{d_recurse_lib::RecurseDepth,};
+use d_err_lib::{DErr, FnTransit, RootCause};
 pub use d_utils_lib::{d_token::Token,d_rolling_version::RollingVersion};
-use std::fmt;
-use std::collections::HashMap;
+use crate::column::Cid;
 use crate::table::Rcapa;
 
+pub(crate) const MAX_COLUMN_NUM: usize = 2047;
 
-const MAX_COLUMN_NUM: Cnum = 2047;
-const MAX_RECURSION_DEPTH: u8 = 16;
+#[derive(Debug, d_err_lib::ModulePass)]
+pub enum ModulePass {
+    Lib,
+    Buffer,
+    Table,
+    Column,
+    Serializer,
+}
 
-const COL_COUNT_HIGH_MASK: u8 = 0x1C;
-const COL_COUNT_HIGH_SHIFT: u8 = 2;
-const COL_ID_HIGH_MASK: u8 = 0xE0;
-const COL_ID_HIGH_SHIFT: u8 = 5;
-const COL_TYPE_MASK: u8 = 0x1F;
-const HAS_INDEX_MASK: u8 = 0x80;
+#[derive(Debug, FnTransit)]
+pub enum Fe {
+    GetChildrenTable,
+    GetValAsByteSlice,
+    FromDbuff,
+}
 
-type Cnum = u16; //type for column numbers, note that Cnum is not as big as u16, so we need to declare a MAX_COLUMN_NUM as it differs from Cnum::Max
+#[derive(Debug, RootCause)]
+pub enum Rc {
+    InvalidRowIndex(Rcapa),
+    ColumnNotFound(Cid),
+    ColumnNotRow(Cid),
+    ColumnNotChild(Cid),
+    DBufNotFound(u16),
+    BufferTooSmall,
+}
 
-type Tcapa = u16; //type for table capacity in buffer,
-type Re<T> = Result<T, DErr<Fe, Rc>>;
+pub type Re<T> = Result<T, DErr<Fe, Rc, ModulePass>>;
 /*
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColumnType {
@@ -763,68 +771,6 @@ fn fill_d_bufs(definitions: &[DBufDefinition], items: &[&dyn IntoDBuf], def_inde
 }
 */
 
-#[derive(Debug)]
-pub enum Fe {
-    NewDBuf, NewColumnHeader, NewDBufHeader, FromTypeId, FromBytes, FromBytesDBuf, AddRows, AddRowWithChild,
-    GetRow, GetCol, GetChild, GetColumnMetadata, FindColumn, MaxDepthExceeded, DBufNotFound,
-    CompareStructure,BuildHeaders,ReadByte,FromRow,PushTable,OrderGetChildStructure,ProductGetChildStructure,CityGetChildStructure,BuildTable,
-    GetChildrenTable,CalculateTokenEsize,ConvertToBytesDynamic,GetValAsByteSlice,ToAsciiBytes,ToCharBytes
-}
-#[derive(Debug)]
-pub enum Rc {
-    DuplicateColumnId(Cid), ReservedColumnId, InvalidColumnType(u8), InvalidColumnSize, ColumnIdExceeded, InvalidDBufId, ColumnCountExceeded, RowSizeExceeded, MissingSizeForVariableType,
-    CapacityExceeded, RowCapacityZero, DataSizeMismatch, IndexOutOfBounds, ColumnNotFound(u16), BufferTooSmall,
-    HeaderCorruption, RowCountExceedsCapacity, RowSizeMismatch, InvalidRollingVersion(u8),
-    InvalidChildOffset(u16), ColumnNotChild(Cid), MaxDepthExceeded, DBufNotFound(u16), TokenTooLarge(u32),
-    DBufIdMismatch, ColumnTypeMismatch, ColumnSizeMismatch, ExtraColumnInSecondDBuf, MissingColumnInSecondDBuf,
-    MaxVersionExceeded,RowTooShort,InvalidRowIndex(Rcapa),ColumnNotRow(Cid),ColumnValueNotU8(Cid),NonAsciiString(String),StringTooBig(String,usize),
-}
-
-impl fmt::Display for Rc {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Rc::DuplicateColumnId(id) => write!(f, "DuplicateColumnId({})", id),
-            Rc::ReservedColumnId => write!(f, "ReservedColumnId"),
-            Rc::InvalidColumnType(id) => write!(f, "InvalidColumnType({})", id),
-            Rc::InvalidColumnSize => write!(f, "InvalidColumnSize"),
-            Rc::ColumnIdExceeded => write!(f, "ColumnIdExceeded"),
-            Rc::InvalidDBufId => write!(f, "InvalidDBufId"),
-            Rc::ColumnCountExceeded => write!(f, "ColumnCountExceeded"),
-            Rc::RowSizeExceeded => write!(f, "RowSizeExceeded"),
-            Rc::MissingSizeForVariableType => write!(f, "MissingSizeForVariableType"),
-            Rc::CapacityExceeded => write!(f, "CapacityExceeded"),
-            Rc::RowCapacityZero => write!(f, "RowCapacityZero"),
-            Rc::DataSizeMismatch => write!(f, "DataSizeMismatch"),
-            Rc::IndexOutOfBounds => write!(f, "IndexOutOfBounds"),
-            Rc::ColumnNotFound(id) => write!(f, "ColumnNotFound({})", id),
-            Rc::BufferTooSmall => write!(f, "BufferTooSmall"),
-            Rc::HeaderCorruption => write!(f, "HeaderCorruption"),
-            Rc::RowCountExceedsCapacity => write!(f, "RowCountExceedsCapacity"),
-            Rc::RowSizeMismatch => write!(f, "RowSizeMismatch"),
-            Rc::InvalidRollingVersion(v) => write!(f, "InvalidRollingVersion({})", v),
-            Rc::InvalidChildOffset(o) => write!(f, "InvalidChildOffset({})", o),
-            Rc::ColumnNotChild(id) => write!(f, "ColumnNotChild({})", id),
-            Rc::MaxDepthExceeded => write!(f, "MaxDepthExceeded"),
-            Rc::DBufNotFound(id) => write!(f, "DBufNotFound({})", id),
-            Rc::TokenTooLarge(esize) => write!(f, "TokenTooLarge({})", esize),
-            Rc::DBufIdMismatch => write!(f, "DBufIdMismatch"),
-            Rc::ColumnTypeMismatch => write!(f, "ColumnTypeMismatch"),
-            Rc::ColumnSizeMismatch => write!(f, "ColumnSizeMismatch"),
-            Rc::ExtraColumnInSecondDBuf => write!(f, "ExtraColumnInSecondDBuf"),
-            Rc::MissingColumnInSecondDBuf => write!(f, "MissingColumnInSecondDBuf"),
-            Rc::MaxVersionExceeded=> write!(f, "MaxVersionExceeded"),
-            Rc::RowTooShort=> write!(f, "RowTooShort"),
-            Rc::InvalidRowIndex(i) => write!(f, "InvalidRowIndex({})", i),
-            Rc::ColumnNotRow(id) => write!(f, "ColumnNotRow({})", id),
-            Rc::ColumnValueNotU8(id) => write!(f, "ColumnValueNotU8({})", id),
-            Rc::NonAsciiString(s) => write!(f, "NonAsciiString({})", s),
-            Rc::StringTooBig(s,size) => write!(f, "StringTooBig({},{})", s, size),
-        }
-    }
-}
-
-
-
 #[cfg(test)]
 mod tests {
 /*
@@ -1199,11 +1145,11 @@ mod tests {
         assert!(d1.compare_structure(&d2, true, true, true, true, true).is_err());
     }*/
     use std::cell::Cell;
-    use d_err_lib::DErr;
+    use d_err_lib::{DErr, ResultExt};
     use d_utils_lib::d_rolling_version::RollingVersion;
     use d_utils_lib::d_token::Token;
     use crate::column::{Cid, DColumn};
-    use crate::{Fe, Rc, Re};
+    use crate::{Fe, Rc, Re, ModulePass};
     use crate::buffer::DBufTOTO;
     use crate::serializer::{serialize_num, serialize_str, DBuffTablesTrait, DTableBox};
     use crate::table::{Rcapa, Tid};
@@ -1251,28 +1197,28 @@ mod tests {
         fn get_children_table(&self, cid: Cid,rid : Rcapa) -> Re<DTableBox> {
             Ok(Box::new(match self {
                 Tables::User(dv)    => {
-                    let user = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 1, Rc::InvalidRowIndex(cid)))?;
+                    let user = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 1, Rc::InvalidRowIndex(rid)))?;
                     match cid {
                         3 => Tables::Order(user.orders.clone()), //todo clone to remove
                         4 => Tables::City(user.cities.clone()),
-                        _ => return Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotFound(cid)))
+                        _ => return Err(DErr::RootError(Fe::GetChildrenTable, 2, Rc::ColumnNotFound(cid)))
                     }
                 }
                 Tables::City(_)    => {
-                    return Err(DErr::RootError(Fe::GetChildrenTable,2, Rc::ColumnNotFound(cid)))
+                    return Err(DErr::RootError(Fe::GetChildrenTable,3, Rc::ColumnNotFound(cid)))
                 }
                 Tables::Order(dv)   => {
-                    let order = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 3, Rc::InvalidRowIndex(cid)))?;
+                    let order = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 4, Rc::InvalidRowIndex(rid)))?;
                     match cid {
                         3 => Tables::Product(order.products.clone()),
-                        _ => return Err(DErr::RootError(Fe::GetChildrenTable, 3, Rc::ColumnNotFound(cid)))
+                        _ => return Err(DErr::RootError(Fe::GetChildrenTable, 5, Rc::ColumnNotFound(cid)))
                     }
                 }
                 Tables::Product(dv) => {
-                    let product = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 3, Rc::InvalidRowIndex(cid)))?;
+                    let product = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 6, Rc::InvalidRowIndex(rid)))?;
                     match cid {
                         4 => Tables::City(vec![product.origin_city.clone()]),
-                        _ => return Err(DErr::RootError(Fe::GetChildrenTable, 3, Rc::ColumnNotFound(cid)))
+                        _ => return Err(DErr::RootError(Fe::GetChildrenTable, 7, Rc::ColumnNotFound(cid)))
                     }
                 }
             }) as DTableBox)
@@ -1288,37 +1234,37 @@ mod tests {
         fn get_val_as_byte_slice(&self, col: &DColumn,rid : Rcapa)-> Re<Vec<u8>> { //todo("check col or only id to pass")
             match self { //TODO!("use convert_to_bytes_dynamic everywhere")
                 Tables::User(dv)    => {
-                    let user = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 1, Rc::InvalidRowIndex(col.cid())))?;
+                    let user = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetValAsByteSlice, 1, Rc::InvalidRowIndex(rid)))?;
                     match col.cid() {//to_bytes_v
                         //    1 => col.convert_to_bytes_dynamic(&user.id).d_err_map(Fe::GetValAsByteSlice,1),
                         1 => Ok(user.id.to_d_vec()),
-                        2 => Ok(user.name.to_bytes_v(col)?),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
-                        _ => Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
+                        2 => Ok(user.name.to_bytes_v(col).pass(Fe::GetValAsByteSlice, 2, ModulePass::Serializer)?),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
+                        _ => Err(DErr::RootError(Fe::GetValAsByteSlice, 3, Rc::ColumnNotRow(col.cid())))
                     }
                 }
                 Tables::City(dv)    => {
-                    let city = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 1, Rc::InvalidRowIndex(col.cid())))?;
+                    let city = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetValAsByteSlice, 4, Rc::InvalidRowIndex(rid)))?;
                     match col.cid() {
                         1 => Ok(city.id.to_d_vec()),
-                        2 => Ok(city.name.to_bytes_v(col)?),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
-                        _ =>  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
+                        2 => Ok(city.name.to_bytes_v(col).pass(Fe::GetValAsByteSlice, 5, ModulePass::Serializer)?),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
+                        _ =>  Err(DErr::RootError(Fe::GetValAsByteSlice, 6, Rc::ColumnNotRow(col.cid())))
                     }
                 }
                 Tables::Order(dv)   => {
-                    let order = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 3, Rc::InvalidRowIndex(col.cid())))?;
+                    let order = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetValAsByteSlice, 7, Rc::InvalidRowIndex(rid)))?;
                     match col.cid() {
                         1 => Ok(order.id.to_d_vec()),
                         2 => Ok(order.date.to_d_vec()),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
-                        _ =>  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
+                        _ =>  Err(DErr::RootError(Fe::GetValAsByteSlice, 8, Rc::ColumnNotRow(col.cid())))
                     }
                 }
                 Tables::Product(dv) => {
-                    let product = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 3, Rc::InvalidRowIndex(col.cid())))?;
+                    let product = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetValAsByteSlice, 9, Rc::InvalidRowIndex(rid)))?;
                     match col.cid() {
                         1 => Ok(product.id.to_d_vec()),
-                        2 => Ok(product.name.to_bytes_v(col)?),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
+                        2 => Ok(product.name.to_bytes_v(col).pass(Fe::GetValAsByteSlice, 10, ModulePass::Serializer)?),//todo huston we have a problem here, the name can be shorter than 50 bytes, we need to handle this case
                         3 => Ok(product.price.to_d_vec()),
-                        _ =>  Err(DErr::RootError(Fe::GetChildrenTable, 1, Rc::ColumnNotRow(col.cid())))
+                        _ =>  Err(DErr::RootError(Fe::GetValAsByteSlice, 11, Rc::ColumnNotRow(col.cid())))
                     }
                 }
             }
@@ -1371,73 +1317,86 @@ mod tests {
 
         ret
     }
+    fn slice_at<'a>(raw: &'a [u8], offset: usize, size: usize) -> Re<&'a [u8]> {
+        raw.get(offset..offset.saturating_add(size))
+            .ok_or(DErr::RootError(Fe::FromDbuff, 1, Rc::BufferTooSmall))
+    }
+    fn take<'a>(raw: &'a [u8], idx: &mut usize, size: usize) -> Re<&'a [u8]> {
+        let slice = slice_at(raw, *idx, size)?;
+        *idx += size;
+        Ok(slice)
+    }
+    fn read_num<T: serialize_num>(raw: &[u8], idx: &mut usize, size: usize) -> Re<T> {
+        let slice = take(raw, idx, size)?;
+        T::from_slice(slice).pass(Fe::FromDbuff, 2, ModulePass::Serializer)
+    }
     impl User {
         fn from_dbuff(buffer: &DBufTOTO) -> Re<Vec<User>> {
-            let user_table = buffer.tables.iter().find(|t| t.table_id == 1).ok_or(DErr::RootError(Fe::DBufNotFound, 1, Rc::DBufNotFound(1)))?;
-            let order_table = buffer.tables.iter().find(|t| t.table_id == 3).ok_or(DErr::RootError(Fe::DBufNotFound, 1, Rc::DBufNotFound(3)))?;
-            let city_table = buffer.tables.iter().find(|t| t.table_id == 2).ok_or(DErr::RootError(Fe::DBufNotFound, 1, Rc::DBufNotFound(2)))?;
-            let product_table = buffer.tables.iter().find(|t| t.table_id == 4).ok_or(DErr::RootError(Fe::DBufNotFound, 1, Rc::DBufNotFound(4)))?;
+            let user_table = buffer.tables.iter().find(|t| t.table_id == 1).ok_or(DErr::RootError(Fe::FromDbuff, 3, Rc::DBufNotFound(1)))?;
+            let order_table = buffer.tables.iter().find(|t| t.table_id == 3).ok_or(DErr::RootError(Fe::FromDbuff, 4, Rc::DBufNotFound(3)))?;
+            let city_table = buffer.tables.iter().find(|t| t.table_id == 2).ok_or(DErr::RootError(Fe::FromDbuff, 5, Rc::DBufNotFound(2)))?;
+            let product_table = buffer.tables.iter().find(|t| t.table_id == 4).ok_or(DErr::RootError(Fe::FromDbuff, 6, Rc::DBufNotFound(4)))?;
 
             let mut users = Vec::new();
             for i in 0..user_table.row_count{
                 let row_offset = buffer.calculate_header_size() + user_table.calculate_header_size() + (i as usize * user_table.row_size as usize);
-                let row_data = &buffer.raw_values[row_offset..row_offset + user_table.row_size as usize];
-                
-                let mut idx = 0;
-                let id = u32::from_le_bytes(row_data[idx..idx+4].try_into().unwrap()); idx += 4;
-                let name_bytes = &row_data[idx..idx+50]; idx += 50;
-                let name = String::from_utf8_lossy(name_bytes).trim_end_matches('\0').to_string();
-                
-                let orders_offset = u16::from_le_bytes(row_data[idx..idx+2].try_into().unwrap()) as usize; idx += 2;
-                let orders_count = u16::from_le_bytes(row_data[idx..idx+2].try_into().unwrap()) as usize; idx += 2;
+                let row_data = slice_at(&buffer.raw_values, row_offset, user_table.row_size as usize)?;
 
-                let cities_offset = u16::from_le_bytes(row_data[idx..idx+2].try_into().unwrap()) as usize; idx += 2;
-                let cities_count = u16::from_le_bytes(row_data[idx..idx+2].try_into().unwrap()) as usize; idx += 2;
+                let mut idx = 0;
+                let id = read_num::<u32>(row_data, &mut idx, 4)?;
+                let name_bytes = take(row_data, &mut idx, 50)?;
+                let name = String::from_utf8_lossy(name_bytes).trim_end_matches('\0').to_string();
+
+                let orders_offset = read_num::<u16>(row_data, &mut idx, 2)? as usize;
+                let orders_count = read_num::<u16>(row_data, &mut idx, 2)? as usize;
+
+                let cities_offset = read_num::<u16>(row_data, &mut idx, 2)? as usize;
+                let cities_count = read_num::<u16>(row_data, &mut idx, 2)? as usize;
 
                 let mut user_orders = Vec::new();
                 for j in orders_offset..orders_offset + orders_count {
-                    let o_row_offset = buffer.calculate_header_size() + 
-                                       user_table.calculate_size() + 
+                    let o_row_offset = buffer.calculate_header_size() +
+                                       user_table.calculate_size() +
                                        city_table.calculate_size() +
-                                       order_table.calculate_header_size() + 
+                                       order_table.calculate_header_size() +
                                        (j * order_table.row_size as usize);
-                    let o_row_data = &buffer.raw_values[o_row_offset..o_row_offset + order_table.row_size as usize];
-                    
+                    let o_row_data = slice_at(&buffer.raw_values, o_row_offset, order_table.row_size as usize)?;
+
                     let mut o_idx = 0;
-                    let o_id = u32::from_le_bytes(o_row_data[o_idx..o_idx+4].try_into().unwrap()); o_idx += 4;
-                    let o_date = u64::from_le_bytes(o_row_data[o_idx..o_idx+8].try_into().unwrap()); o_idx += 8;
-                    
-                    let products_offset = u16::from_le_bytes(o_row_data[o_idx..o_idx+2].try_into().unwrap()) as usize; o_idx += 2;
-                    let products_count = u16::from_le_bytes(o_row_data[o_idx..o_idx+2].try_into().unwrap()) as usize; o_idx += 2;
+                    let o_id = read_num::<u32>(o_row_data, &mut o_idx, 4)?;
+                    let o_date = read_num::<u64>(o_row_data, &mut o_idx, 8)?;
+
+                    let products_offset = read_num::<u16>(o_row_data, &mut o_idx, 2)? as usize;
+                    let products_count = read_num::<u16>(o_row_data, &mut o_idx, 2)? as usize;
 
                     let mut order_products = Vec::new();
                     for k in products_offset..products_offset + products_count {
-                        let p_row_offset = buffer.calculate_header_size() + 
-                                           user_table.calculate_size() + 
+                        let p_row_offset = buffer.calculate_header_size() +
+                                           user_table.calculate_size() +
                                            city_table.calculate_size() +
                                            order_table.calculate_size() +
-                                           product_table.calculate_header_size() + 
+                                           product_table.calculate_header_size() +
                                            (k * product_table.row_size as usize);
-                        let p_row_data = &buffer.raw_values[p_row_offset..p_row_offset + product_table.row_size as usize];
-                        
-                        let mut p_idx = 0;
-                        let p_id = u32::from_le_bytes(p_row_data[p_idx..p_idx+4].try_into().unwrap()); p_idx += 4;
-                        let p_name_bytes = &p_row_data[p_idx..p_idx+50]; p_idx += 50;
-                        let p_name = String::from_utf8_lossy(p_name_bytes).trim_end_matches('\0').to_string();
-                        let p_price = f32::from_le_bytes(p_row_data[p_idx..p_idx+4].try_into().unwrap()); p_idx += 4;
+                        let p_row_data = slice_at(&buffer.raw_values, p_row_offset, product_table.row_size as usize)?;
 
-                        let p_city_offset = u16::from_le_bytes(p_row_data[p_idx..p_idx+2].try_into().unwrap()) as usize; p_idx += 2;
-                        let p_city_count = u16::from_le_bytes(p_row_data[p_idx..p_idx+2].try_into().unwrap()) as usize; p_idx += 2;
-                        
+                        let mut p_idx = 0;
+                        let p_id = read_num::<u32>(p_row_data, &mut p_idx, 4)?;
+                        let p_name_bytes = take(p_row_data, &mut p_idx, 50)?;
+                        let p_name = String::from_utf8_lossy(p_name_bytes).trim_end_matches('\0').to_string();
+                        let p_price = read_num::<f32>(p_row_data, &mut p_idx, 4)?;
+
+                        let p_city_offset = read_num::<u16>(p_row_data, &mut p_idx, 2)? as usize;
+                        let _p_city_count = read_num::<u16>(p_row_data, &mut p_idx, 2)? as usize;
+
                         // Origin city for product
-                        let pc_row_offset = buffer.calculate_header_size() + 
-                                            user_table.calculate_size() + 
+                        let pc_row_offset = buffer.calculate_header_size() +
+                                            user_table.calculate_size() +
                                             city_table.calculate_header_size() +
                                             (p_city_offset * city_table.row_size as usize);
-                        let pc_row_data = &buffer.raw_values[pc_row_offset..pc_row_offset + city_table.row_size as usize];
+                        let pc_row_data = slice_at(&buffer.raw_values, pc_row_offset, city_table.row_size as usize)?;
                         let mut pc_idx = 0;
-                        let pc_id = u32::from_le_bytes(pc_row_data[pc_idx..pc_idx+4].try_into().unwrap()); pc_idx += 4;
-                        let pc_name_bytes = &pc_row_data[pc_idx..pc_idx+50]; pc_idx += 50;
+                        let pc_id = read_num::<u32>(pc_row_data, &mut pc_idx, 4)?;
+                        let pc_name_bytes = take(pc_row_data, &mut pc_idx, 50)?;
                         let pc_name = String::from_utf8_lossy(pc_name_bytes).trim_end_matches('\0').to_string();
 
                         order_products.push(Product {
@@ -1452,17 +1411,17 @@ mod tests {
 
                 let mut user_cities = Vec::new();
                 for j in cities_offset..cities_offset + cities_count {
-                    let c_row_offset = buffer.calculate_header_size() + 
-                                       user_table.calculate_size() + 
-                                       city_table.calculate_header_size() + 
+                    let c_row_offset = buffer.calculate_header_size() +
+                                       user_table.calculate_size() +
+                                       city_table.calculate_header_size() +
                                        (j * city_table.row_size as usize);
-                    let c_row_data = &buffer.raw_values[c_row_offset..c_row_offset + city_table.row_size as usize];
-                    
+                    let c_row_data = slice_at(&buffer.raw_values, c_row_offset, city_table.row_size as usize)?;
+
                     let mut c_idx = 0;
-                    let c_id = u32::from_le_bytes(c_row_data[c_idx..c_idx+4].try_into().unwrap()); c_idx += 4;
-                    let c_name_bytes = &c_row_data[c_idx..c_idx+50]; c_idx += 50;
+                    let c_id = read_num::<u32>(c_row_data, &mut c_idx, 4)?;
+                    let c_name_bytes = take(c_row_data, &mut c_idx, 50)?;
                     let c_name = String::from_utf8_lossy(c_name_bytes).trim_end_matches('\0').to_string();
-                    
+
                     user_cities.push(City { id: c_id, name: c_name });
                 }
 

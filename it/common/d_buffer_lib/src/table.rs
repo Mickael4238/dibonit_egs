@@ -1,7 +1,27 @@
-//use std::collections::HashMap;
-use crate::*;
-use crate::buffer::Bpos;
+use std::collections::HashMap;
+use std::fmt;
+use d_err_lib::{DErr, FnTransit, ResultExt, RootCause};
+use crate::buffer::{Bpos, Bsize};
+use crate::column::{Cid, DColumn};
 use crate::serializer::serialize_num;
+use crate::ModulePass;
+use crate::MAX_COLUMN_NUM;
+
+#[derive(Debug, FnTransit)]
+pub enum Fe {
+    NewTable,
+    PushHeaderRowValues,
+}
+
+#[derive(Debug, RootCause)]
+pub enum Rc {
+    InvalidTableId,
+    ColumnCountExceeded,
+    DuplicateColumnId(Cid),
+    RowSizeExceeded,
+}
+
+pub type Re<T> = Result<T, DErr<Fe, Rc, ModulePass>>;
 
 // note: the maximum size in byte for the table is:
 //    Rcapa * Rsize + 10 bytes (table structure) + columns structs todo(give the max size)
@@ -32,18 +52,17 @@ impl fmt::Display for DBufTable {
 }
 impl DBufTable {
     pub fn new(table_id: Tid, columns: Vec<DColumn>, row_capacity: Rcapa, has_index: bool) -> Re<Self> {
-        if table_id == 0 { return Err(DErr::RootError(Fe::NewDBufHeader,1,Rc::InvalidDBufId)); }
-        if columns.len() > MAX_COLUMN_NUM as usize { return Err(DErr::RootError(Fe::NewDBufHeader,2,Rc::ColumnCountExceeded)); }
+        if table_id == 0 { return Err(DErr::RootError(Fe::NewTable,1,Rc::InvalidTableId)); }
+        if columns.len() > MAX_COLUMN_NUM { return Err(DErr::RootError(Fe::NewTable,2,Rc::ColumnCountExceeded)); }
         let mut seen_ids = HashMap::new();
         for col in &columns {
-            if seen_ids.contains_key(&col.cid()) { return Err(DErr::RootError(Fe::NewDBufHeader,3,Rc::DuplicateColumnId(col.cid()))); }
+            if seen_ids.contains_key(&col.cid()) { return Err(DErr::RootError(Fe::NewTable,3,Rc::DuplicateColumnId(col.cid()))); }
             seen_ids.insert(col.cid(), ());
         }
         //let row_size = columns.iter().map(|c| c.size_of()).sum();
         let row_size :Rsize = columns.iter().try_fold(0 as Rsize, |acc, c| {
             acc.checked_add(c.size_of_val())
-                .ok_or("Columns size overflowed Rsize limit")
-        }).map_err(|_| DErr::RootError(Fe::NewDBufHeader,4,Rc::RowSizeExceeded))?;
+        }).ok_or(DErr::RootError(Fe::NewTable,4,Rc::RowSizeExceeded))?;
         Ok(Self { table_id, columns, row_count: 0, row_capacity, row_size, has_index })
     }
     pub fn calculate_size(&self)->Bsize {
@@ -63,7 +82,7 @@ impl DBufTable {
         rv.extend_from_slice(&self.row_size.to_d_vec());
         rv.extend_from_slice(&(self.columns.len() as Cid).to_d_vec());
         for col in &self.columns {
-            col.add_header_to_buffer(rv);
+            col.add_header_to_buffer(rv).pass(Fe::PushHeaderRowValues,1,ModulePass::Column)?;
         }
         println!("\tTABLE HEADER PUSHED from {} to {}",start,rv.len());
         Ok(())

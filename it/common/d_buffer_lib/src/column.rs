@@ -1,12 +1,33 @@
-use std::any::Any;
 use std::cell::Cell;
 use std::fmt;
-use std::fmt::Debug;
-use d_err_lib::{DErr, DErrMap};
-use crate::{Fe, Rc, Re,Bsize};
-use crate::buffer::Bpos;
-use crate::serializer::{ serialize_num, serialize_str};
-use crate::table::{DBufTable, Rcapa, Tid};
+use d_err_lib::{DErr, FnTransit, ResultExt, RootCause};
+use crate::buffer::{Bpos, Bsize};
+use crate::serializer::serialize_num;
+use crate::table::{Rcapa, Tid};
+use crate::ModulePass;
+
+#[derive(Debug, FnTransit)]
+pub enum Fe {
+    AddValToBuffer,
+    AddSliceToBuffer,
+    GetValFromBuffer,
+    GetSizedSliceFromBuffer,
+    ToString,
+    FromRow,
+    ReadByte,
+    ReadBsize2,
+}
+
+#[derive(Debug, RootCause)]
+pub enum Rc {
+    DataSizeMismatch,
+    BufferTooSmall,
+    RowTooShort,
+    InvalidColumnSize,
+    InvalidColumnType(u8),
+}
+
+pub type Re<T> = Result<T, DErr<Fe, Rc, ModulePass>>;
 
 const COL_ID_HIGH_MASK: u8 = 0x07;
 const COL_TYPE_SHIFT :u8 = 3;
@@ -141,54 +162,51 @@ impl DColumn {
     }}
 
     pub fn add_val_to_buffer<A:serialize_num>(&self,value: A, buffer: &mut Vec<u8>)-> Re<()>  {
-        self.add_slice_to_buffer(value.to_d_vec().as_slice(), buffer)
+        self.add_slice_to_buffer(value.to_d_vec().as_slice(), buffer).transit(Fe::AddValToBuffer,1)
     }
     pub fn add_slice_to_buffer(&self,slice: &[u8], buffer: &mut Vec<u8>)-> Re<()>  {
         if slice.len() == self.size_of_val() as usize {
             buffer.extend(slice);
             Ok(())
         } else {
-            Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.cid())))}
+            Err(DErr::RootError(Fe::AddSliceToBuffer, 1, Rc::DataSizeMismatch))}
     }
     pub fn get_val_from_buffer<A: serialize_num>(&self, buffer: &[u8]) -> Re<A> {
-        Ok(A::from_slice(self.get_sized_slice_from_buffer(buffer)?))
+        let slice = self.get_sized_slice_from_buffer(buffer).transit(Fe::GetValFromBuffer,1)?;
+        A::from_slice(slice).pass(Fe::GetValFromBuffer,2,ModulePass::Serializer)
     }
     fn get_sized_slice_from_buffer<'a>(&self, buffer: &'a [u8]) -> Re<&'a [u8]> {
         let size = self.size_of_val() as usize;
         if buffer.len() >= size {
             Ok(&buffer[0..size])
         } else {
-            Err(DErr::RootError(
-                Fe::ConvertToBytesDynamic,
-                1,
-                Rc::ColumnValueNotU8(self.cid()),
-            ))
+            Err(DErr::RootError(Fe::GetSizedSliceFromBuffer, 1, Rc::BufferTooSmall))
         }
     }
     pub fn to_string(&self,row : &[u8]) -> Re<String> {
         if row.len() != self.size_of_val() as usize{
-            Err(DErr::RootError(Fe::ConvertToBytesDynamic, 1, Rc::ColumnValueNotU8(self.cid())))
+            Err(DErr::RootError(Fe::ToString, 1, Rc::DataSizeMismatch))
         }else {
             Ok(match &self {
                 DColumn::Boolean(_) =>  (row[0] != 0).to_string(), //to be better on multiple bool for a table.
                 DColumn::U8(_) => row[0].to_string(),
-                DColumn::U16(_) => u16::from_le_bytes(row.try_into().unwrap()).to_string(),
-                DColumn::U32(_) => u32::from_le_bytes(row.try_into().unwrap()).to_string(),
-                DColumn::U64(_) => u64::from_le_bytes(row.try_into().unwrap()).to_string(),
-                DColumn::I8(_) => i8::from_le_bytes(row.try_into().unwrap()).to_string(),
-                DColumn::I16(_) => i16::from_le_bytes(row.try_into().unwrap()).to_string(),
-                DColumn::I32(_) => i32::from_le_bytes(row.try_into().unwrap()).to_string(),
-                DColumn::I64(_) => i64::from_le_bytes(row.try_into().unwrap()).to_string(),
-                DColumn::F32(_) => f32::from_le_bytes(row.try_into().unwrap()).to_string(),
-                DColumn::F64(_) => f64::from_le_bytes(row.try_into().unwrap()).to_string(),
-                DColumn::UtcTime(_) => i64::from_le_bytes(row.try_into().unwrap()).to_string(),
+                DColumn::U16(_) => u16::from_slice(row).pass(Fe::ToString,2,ModulePass::Serializer)?.to_string(),
+                DColumn::U32(_) => u32::from_slice(row).pass(Fe::ToString,3,ModulePass::Serializer)?.to_string(),
+                DColumn::U64(_) => u64::from_slice(row).pass(Fe::ToString,4,ModulePass::Serializer)?.to_string(),
+                DColumn::I8(_) => i8::from_slice(row).pass(Fe::ToString,5,ModulePass::Serializer)?.to_string(),
+                DColumn::I16(_) => i16::from_slice(row).pass(Fe::ToString,6,ModulePass::Serializer)?.to_string(),
+                DColumn::I32(_) => i32::from_slice(row).pass(Fe::ToString,7,ModulePass::Serializer)?.to_string(),
+                DColumn::I64(_) => i64::from_slice(row).pass(Fe::ToString,8,ModulePass::Serializer)?.to_string(),
+                DColumn::F32(_) => f32::from_slice(row).pass(Fe::ToString,9,ModulePass::Serializer)?.to_string(),
+                DColumn::F64(_) => f64::from_slice(row).pass(Fe::ToString,10,ModulePass::Serializer)?.to_string(),
+                DColumn::UtcTime(_) => i64::from_slice(row).pass(Fe::ToString,11,ModulePass::Serializer)?.to_string(),
                 DColumn::Char(_, _) | DColumn::Ascii(_, _) | DColumn::String(_, _) => {
                     //String::from_utf8_lossy(row).trim_end_matches('\0').to_string()
                     String::from_utf8_lossy(row).to_string()
                 }
                 DColumn::Child  (_,tid,_) => {
-                    let offset = Rcapa::from_le_bytes(row[0..size_of::<Rcapa>()].try_into().unwrap());
-                    let count = Rcapa::from_le_bytes(row[size_of::<Rcapa>()..2*size_of::<Rcapa>()].try_into().unwrap());
+                    let offset = Rcapa::from_slice(&row[0..size_of::<Rcapa>()]).pass(Fe::ToString,12,ModulePass::Serializer)?;
+                    let count = Rcapa::from_slice(&row[size_of::<Rcapa>()..2*size_of::<Rcapa>()]).pass(Fe::ToString,13,ModulePass::Serializer)?;
                     format!("child(table_id: {}, offset: {}, count: {})", tid, offset, count)
                 }
             })
@@ -203,10 +221,9 @@ impl DColumn {
     //   let col = DColumn::from_row(&row, &mut idx)?;
     //   '''
     pub fn from_row(row: &[u8], current_index: &mut Bsize) -> Re<DColumn> {
-        let b1= read_byte(row,current_index).d_err_map(Fe::FromRow,1)?;
+        let b1= read_byte(row,current_index).transit(Fe::FromRow,1)?;
         let col_type_id = b1 >> COL_TYPE_SHIFT;
-        let b2 = read_byte(row,current_index).d_err_map(Fe::FromRow,2)?;
-        let a =  ((b1 & COL_ID_HIGH_MASK) as Cid) << 8;
+        let b2 = read_byte(row,current_index).transit(Fe::FromRow,2)?;
         let col_id = ((b1 & COL_ID_HIGH_MASK) as Cid) << 8| b2 as Cid;
         match col_type_id {
             0  => Ok(DColumn::Boolean(col_id)), 1 => Ok(DColumn::U8(col_id)), 2 => Ok(DColumn::U16(col_id)),
@@ -214,20 +231,20 @@ impl DColumn {
             6  => Ok(DColumn::I16(col_id)), 7 => Ok(DColumn::I32(col_id)), 8 => Ok(DColumn::I64(col_id)),
             9  => Ok(DColumn::F32(col_id)), 10 => Ok(DColumn::F64(col_id)), 11 => Ok(DColumn::UtcTime(col_id)),
             15 => {
-                let child_position = read_bsize2(row,current_index).d_err_map(Fe::FromRow,5)?;
+                let child_position = read_bsize2(row,current_index).transit(Fe::FromRow,5)?;
                 Ok(DColumn::Child(col_id,0,Cell::new(child_position))) //TODO READ ID FROM ROW??
             } ,
             _ => {
-                let b3= read_byte(row,current_index).d_err_map(Fe::FromRow,3)? as Csize;
-                let b4= read_byte(row,current_index).d_err_map(Fe::FromRow,4)? as Csize;
+                let b3= read_byte(row,current_index).transit(Fe::FromRow,3)? as Csize;
+                let b4= read_byte(row,current_index).transit(Fe::FromRow,4)? as Csize;
                 let col_size = ( b3 << 8 )+ b4;
-                if col_size == 0 {Err(DErr::RootError(Fe::FromTypeId,1,Rc::InvalidColumnSize))}
+                if col_size == 0 {Err(DErr::RootError(Fe::FromRow,6,Rc::InvalidColumnSize))}
                 else {
                     match col_type_id {
                         12 => Ok(DColumn::Char(col_id,col_size)),
                         13 => Ok(DColumn::Ascii(col_id,col_size)),
                         14 => Ok(DColumn::String(col_id,col_size)),
-                        _ => Err(DErr::RootError(Fe::FromTypeId,1,Rc::InvalidColumnType(col_type_id)))
+                        _ => Err(DErr::RootError(Fe::FromRow,7,Rc::InvalidColumnType(col_type_id)))
                     }
                 }
             }
@@ -275,11 +292,11 @@ pub fn read_byte(row: &[u8], current_index: &mut Bsize) -> Re<u8> {
     Ok(*b)
 }
 pub fn read_bsize2(row: &[u8], current_index: &mut Bsize) -> Re<Bsize> {
-    let b1= read_byte(row,current_index).d_err_map(Fe::FromRow,3)? as Bsize;
-    let b2= read_byte(row,current_index).d_err_map(Fe::FromRow,4)? as Bsize;
-    let b3= read_byte(row,current_index).d_err_map(Fe::FromRow,3)? as Bsize;
-    let b4= read_byte(row,current_index).d_err_map(Fe::FromRow,4)? as Bsize;
-    Ok(b1 << 24 | (2 << 16 | b3 << 8 | b4))
+    let b1= read_byte(row,current_index).transit(Fe::ReadBsize2,1)? as Bsize;
+    let b2= read_byte(row,current_index).transit(Fe::ReadBsize2,2)? as Bsize;
+    let b3= read_byte(row,current_index).transit(Fe::ReadBsize2,3)? as Bsize;
+    let b4= read_byte(row,current_index).transit(Fe::ReadBsize2,4)? as Bsize;
+    Ok(b1 << 24 | b2 << 16 | b3 << 8 | b4)
 }
 
 
