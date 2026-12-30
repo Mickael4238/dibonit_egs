@@ -4,6 +4,7 @@ members = [
     "it/common/d_utils_lib",         # Common small utils function/objects
     "it/common/d_err_lib",           # All common error management library
         "it/common/d_err_derive",
+    "it/common/d_buffer_derive",
     "it/common/d_crypto_lib",        # Common crypto (encrypt/decrypt/sign) with different algo
     "it/common/d_buffer_lib",        # Common typed data buffer library
 

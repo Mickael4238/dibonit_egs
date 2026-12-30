@@ -1,7 +1,8 @@
 use d_err_lib::{DErr, FnTransit, ResultExt, RootCause};
 use d_utils_lib::d_recurse_lib::RecurseDepth;
-use crate::serializer::DTableBox;
-use crate::table::{DBufTable, Rcapa};
+use crate::column::{ChildCol, Cid, DColumn};
+use crate::serializer::{serialize_num, DTableBox};
+use crate::table::{DBufTable, Rcapa, Tid};
 use crate::{RollingVersion, Token, ModulePass};
 #[cfg(test)]
 use std::fmt;
@@ -15,12 +16,26 @@ pub enum Fe {
     BuildTablesRec,
     PushTable,
     BuildRowValues,
+    FromDbuff,
+    ReadRoot,
+    ReadTable,
+    ReadRow,
+    ReadScalar,
+    ReadString,
+    ReadBool,
+    ReadChildren,
 }
 
 #[derive(Debug, RootCause)]
 pub enum Rc {
     BufferTooSmall,
     CapacityExceeded,
+    EmptyBuffer,
+    TableNotFound(Tid),
+    ColumnNotFound(Cid),
+    InvalidRowIndex(Rcapa),
+    InvalidChildLink(Tid, Rcapa, Rcapa),
+    TypeMismatch(Cid),
 }
 
 pub type Re<T> = Result<T, DErr<Fe, Rc, ModulePass>>;
@@ -121,13 +136,122 @@ impl DBufTOTO {
 
         self.push_header_rowvalues();
         let tables_ids: Vec<_> = self.tables.iter().enumerate().map(|(i, t)| (t.table_id, i)).collect();
-        let mut rec = &mut RecurseDepth::new(max_depth);
+        let header_size = self.calculate_header_size();
+        let mut rec = RecurseDepth::new(max_depth);
         for (tid,tidx) in tables_ids {
-            println!("BUFFER PUSH TABLE {}.{}",tidx,tid);
             self.tables[tidx].push_header_rowvalues(&mut self.raw_values).pass(Fe::BuildRowValues,1,ModulePass::Table)?;
-            table_in.push_struct_for_current_table_rec(&mut self.raw_values,tid,tidx,&mut self.tables,rec.iter_on_same()).pass(Fe::BuildRowValues,2,ModulePass::Serializer)?;
+            let mut row_counters = vec![0; self.tables.len()];
+            table_in.push_struct_for_current_table_rec(
+                &mut self.raw_values,
+                tid,
+                &mut self.tables,
+                rec.iter_on_same(),
+                None,
+                &mut row_counters,
+                header_size,
+            ).pass(Fe::BuildRowValues,2,ModulePass::Serializer)?;
+            self.tables[tidx].row_count = row_counters[tidx];
         }
         Ok(())
+    }
+
+    pub fn read_root<T: DFromDBuff>(&self) -> Re<Vec<T>> {
+        let table = self.tables.first().ok_or(DErr::RootError(Fe::ReadRoot, 1, Rc::EmptyBuffer))?;
+        self.read_table::<T>(table.table_id).transit(Fe::ReadRoot, 2)
+    }
+
+    pub fn read_table<T: DFromDBuff>(&self, table_id: Tid) -> Re<Vec<T>> {
+        let table = self.table(table_id).transit(Fe::ReadTable, 1)?;
+        let mut values = Vec::with_capacity(table.row_count as usize);
+        for row_index in 0..table.row_count {
+            values.push(T::from_dbuff_row(self, table_id, row_index).transit(Fe::ReadTable, 2)?);
+        }
+        Ok(values)
+    }
+
+    pub fn read_scalar<T: serialize_num>(&self, table_id: Tid, row_index: Rcapa, cid: Cid) -> Re<T> {
+        let (column, bytes) = self.column_and_slice(table_id, row_index, cid).transit(Fe::ReadScalar, 1)?;
+        if matches!(column, DColumn::Boolean(_) | DColumn::Child(..) | DColumn::Char(..) | DColumn::Ascii(..) | DColumn::String(..))
+            || bytes.len() != size_of::<T>() {
+            return Err(DErr::RootError(Fe::ReadScalar, 2, Rc::TypeMismatch(cid)));
+        }
+        T::from_slice(bytes).pass(Fe::ReadScalar, 3, ModulePass::Serializer)
+    }
+
+    pub fn read_string(&self, table_id: Tid, row_index: Rcapa, cid: Cid) -> Re<String> {
+        let (column, bytes) = self.column_and_slice(table_id, row_index, cid).transit(Fe::ReadString, 1)?;
+        if !matches!(column, DColumn::Char(..) | DColumn::Ascii(..) | DColumn::String(..)) {
+            return Err(DErr::RootError(Fe::ReadString, 2, Rc::TypeMismatch(cid)));
+        }
+        Ok(String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string())
+    }
+
+    pub fn read_bool(&self, table_id: Tid, row_index: Rcapa, cid: Cid) -> Re<bool> {
+        let (column, bytes) = self.column_and_slice(table_id, row_index, cid).transit(Fe::ReadBool, 1)?;
+        if !matches!(column, DColumn::Boolean(_)) || bytes.len() != 1 {
+            return Err(DErr::RootError(Fe::ReadBool, 2, Rc::TypeMismatch(cid)));
+        }
+        Ok(bytes[0] != 0)
+    }
+
+    pub fn read_children<T: DFromDBuff>(&self, table_id: Tid, row_index: Rcapa, cid: Cid) -> Re<Vec<T>> {
+        let (column, bytes) = self.column_and_slice(table_id, row_index, cid).transit(Fe::ReadChildren, 1)?;
+        let child_tid = match column {
+            DColumn::Child(_, tid, _) => *tid,
+            _ => return Err(DErr::RootError(Fe::ReadChildren, 2, Rc::TypeMismatch(cid))),
+        };
+        let (offset, count) = ChildCol::from_slice(bytes).pass(Fe::ReadChildren, 3, ModulePass::Serializer)?;
+        let child_table = self.table(child_tid).transit(Fe::ReadChildren, 4)?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let end = offset as u32 + count as u32;
+        if end > child_table.row_count as u32 {
+            return Err(DErr::RootError(Fe::ReadChildren, 5, Rc::InvalidChildLink(child_tid, offset, count)));
+        }
+        let mut values = Vec::with_capacity(count as usize);
+        for child_row in offset..end as Rcapa {
+            values.push(T::from_dbuff_row(self, child_tid, child_row).transit(Fe::ReadChildren, 6)?);
+        }
+        Ok(values)
+    }
+
+    fn table(&self, table_id: Tid) -> Re<&DBufTable> {
+        self.tables.iter().find(|table| table.table_id == table_id)
+            .ok_or(DErr::RootError(Fe::ReadTable, 3, Rc::TableNotFound(table_id)))
+    }
+
+    fn table_and_row<'a>(&'a self, table_id: Tid, row_index: Rcapa) -> Re<(&'a DBufTable, &'a [u8])> {
+        let table_index = self.tables.iter().position(|table| table.table_id == table_id)
+            .ok_or(DErr::RootError(Fe::ReadTable, 4, Rc::TableNotFound(table_id)))?;
+        let table = &self.tables[table_index];
+        if row_index >= table.row_count {
+            return Err(DErr::RootError(Fe::ReadRow, 1, Rc::InvalidRowIndex(row_index)));
+        }
+        let table_offset = self.calculate_header_size()
+            + self.tables[..table_index].iter().map(|table| table.calculate_size()).sum::<Bsize>();
+        let row_offset = table_offset + table.calculate_header_size()
+            + row_index as Bsize * table.row_size as Bsize;
+        let row_end = row_offset + table.row_size as Bsize;
+        let row = self.raw_values.get(row_offset..row_end)
+            .ok_or(DErr::RootError(Fe::ReadRow, 2, Rc::BufferTooSmall))?;
+        Ok((table, row))
+    }
+
+    fn column_and_slice<'a>(&'a self, table_id: Tid, row_index: Rcapa, cid: Cid) -> Re<(&'a DColumn, &'a [u8])> {
+        let (table, row) = self.table_and_row(table_id, row_index).transit(Fe::ReadRow, 3)?;
+        let mut offset = 0;
+        for column in &table.columns {
+            let size = column.size_of_val() as usize;
+            if column.cid() == cid {
+                let end = offset + size;
+                let bytes = row.get(offset..end)
+                    .ok_or(DErr::RootError(Fe::ReadRow, 4, Rc::BufferTooSmall))?;
+                return Ok((column, bytes));
+            }
+            offset += size;
+        }
+        Err(DErr::RootError(Fe::ReadRow, 5, Rc::ColumnNotFound(cid)))
     }
 
     fn push_header_rowvalues(&mut self) -> (){
@@ -152,6 +276,15 @@ impl DBufTOTO {
         rol_vers_tocken_info_size + d_buf_id_size + tokens_size //+ nb_table_size
     }
 }
+
+pub trait DFromDBuff: Sized {
+    fn from_dbuff_row(buffer: &DBufTOTO, table_id: Tid, row_index: Rcapa) -> Re<Self>;
+
+    fn from_dbuff(buffer: &DBufTOTO) -> Re<Vec<Self>> {
+        buffer.read_root::<Self>().transit(Fe::FromDbuff, 1)
+    }
+}
+
 #[cfg(test)]
 impl fmt::Display for DBufTOTO {
     #[cfg(test)]

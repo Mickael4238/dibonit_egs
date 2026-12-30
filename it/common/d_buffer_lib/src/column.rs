@@ -32,7 +32,7 @@ pub type Re<T> = Result<T, DErr<Fe, Rc, ModulePass>>;
 const COL_ID_HIGH_MASK: u8 = 0x07;
 const COL_TYPE_SHIFT :u8 = 3;
 
-pub(crate) type Cid = u16;     // type of column id
+pub type Cid = u16;     // type of column id
 pub type Csize = u16;   // type of column size
 pub type ChildCol = (Rcapa,Rcapa);
 type Ctype = u8;    // type of column type (note: only 5 bits)

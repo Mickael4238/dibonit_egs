@@ -2,6 +2,7 @@ use d_err_lib::{DErr, FnTransit, ResultExt, RootCause};
 use d_utils_lib::d_recurse_lib::RecurseDepth;
 use crate::column::{ChildCol, Cid, DColumn};
 use crate::table::{DBufTable, Rcapa, Tid};
+use crate::buffer::Bsize;
 use crate::ModulePass;
 
 #[derive(Debug, FnTransit)]
@@ -13,6 +14,7 @@ pub enum Fe {
     ToAsciiBytes,
     ToCharBytes,
     FromSlice,
+    PatchChildLink,
 }
 
 #[derive(Debug, RootCause)]
@@ -22,6 +24,7 @@ pub enum Rc {
     NonAsciiString(String),
     StringTooBig(String, usize),
     BufferTooSmall,
+    ColumnNotFound(Cid),
 }
 
 pub type Re<T> = Result<T, DErr<Fe, Rc, ModulePass>>;
@@ -34,70 +37,147 @@ pub trait DBuffTablesTrait{
     fn get_table_info(&self) -> crate::Re<(Tid, Vec<DColumn>)>;
     fn get_capa(&self) -> Rcapa;
     fn get_val_as_byte_slice(&self, col: &DColumn, rid :Rcapa)-> crate::Re<Vec<u8>>;
-    fn push_struct_for_current_table_rec(&self, rv : &mut Vec<u8>, cur_tid: Tid, cur_tidx : usize,d_table : &mut Vec<DBufTable>, rec: &mut RecurseDepth) -> Re<()> {
+
+    fn push_struct_for_current_table_rec(
+        &self,
+        rv: &mut Vec<u8>,
+        cur_tid: Tid,
+        d_table: &mut Vec<DBufTable>,
+        rec: &mut RecurseDepth,
+        parent_link: Option<(usize, Rcapa, Cid)>,
+        row_counters: &mut [Rcapa],
+        header_size: Bsize,
+    ) -> Re<()> {
         if let Some(mut next_rec) = rec.go_down_rec() {
-            // todo here I already know the table... why to get it second time? maybe i should save it before in a temp variable?
             let (table_id, cols) = self.get_table_info().pass(Fe::PushBoxValueRec,1,ModulePass::Lib)?;
-            let tcapa = self.get_capa();//shoould maybe be get count... as the capa for a table is the sum of all the counts for each childs of the same table
-            //println!("push_box_value_rec {}[{}] on table[{}]",cur_tid,rec,d_table[cur_tidx]);
-            if rec.is_first_call() && cur_tidx == 0 {
-                d_table[cur_tidx].increment_row_count(tcapa);
-                println!("\t\t table[{}] has now[{}] count because 1st call ",cur_tid,d_table[cur_tidx].row_count);
+            let tcapa = self.get_capa();
+            let table_index = d_table.iter().position(|table| table.table_id == table_id)
+                .ok_or(DErr::RootError(Fe::PushBoxValueRec, 1, Rc::TableNotFound(table_id)))?;
+            let row_base = {
+                let counter = row_counters.get_mut(table_index)
+                    .ok_or(DErr::RootError(Fe::PushBoxValueRec, 2, Rc::TableNotFound(table_id)))?;
+                let base = *counter;
+                *counter += tcapa;
+                base
+            };
+            if table_id == cur_tid {
+                if let Some((parent_tidx, parent_row, cid)) = parent_link {
+                    patch_child_link(rv, d_table, header_size, parent_tidx, parent_row, cid, row_base, tcapa)
+                        .transit(Fe::PushBoxValueRec, 2)?;
+                }
+                self.push_struct(rv,d_table,tcapa,&cols).transit(Fe::PushBoxValueRec,3)?;
             }
-            if (table_id == cur_tid){ self.push_struct(rv,d_table,tcapa,&cols).transit(Fe::PushBoxValueRec,2)?;}
-           // println!("ON EST SORTIS...");
-            // Process children recursively even if the table is not the current one... because a child of a child could be the current table!
-            self.push_children_struct(rv,cur_tid,cur_tidx,d_table,tcapa,&cols,&mut next_rec).transit(Fe::PushBoxValueRec,3)
-        }else{Ok(())}//End of recursivity
+            self.push_children_struct(
+                rv,
+                cur_tid,
+                d_table,
+                tcapa,
+                &cols,
+                &mut next_rec,
+                table_index,
+                row_base,
+                header_size,
+                row_counters,
+            ).transit(Fe::PushBoxValueRec,4)
+        } else {
+            Ok(())
+        }
     }
+
     fn push_struct(&self, rv: &mut Vec<u8>, d_table: &mut Vec<DBufTable>, tcapa : Rcapa, cols :&Vec<DColumn> ) ->Re<()>{
-        println!("\tSTRUCT PUSH  {} ROWS {} COLUMNS]",tcapa,cols.len());
         for rid in 0..tcapa {
-            println!("\t\tROW {} PUSH {} COLUMNS]",rid,cols.len());
             for column in cols {
-                if let Some((cid,col_tid,col_pos)) = column.is_child_get_col_info() {
-                    if let Some(col_table) = d_table.iter_mut().filter(|t|t.table_id == col_tid).last(){
-                        //Getting the DTable of the child to get and increment its row count
-                        let mut child_col_slice = [0u8; size_of::<Rcapa>()*2];
-                        child_col_slice[..size_of::<Rcapa>()].copy_from_slice(&col_table.row_count.to_le_bytes());
-                        //todo maybe better way to get the child capa? we should already have it..
-
-                        let number_of_row_for_child = self.get_children_table(cid, rid).pass(Fe::PushRowValues,1,ModulePass::Lib)?.get_capa();
-                        child_col_slice[size_of::<Rcapa>()..].copy_from_slice(&number_of_row_for_child.to_le_bytes());
-                        println!("\t\t\t COL {} is CHILD of TABLE {} ; Value : {:?}",cid ,col_table.table_id,child_col_slice);
-                        column.add_slice_to_buffer(&child_col_slice,rv).pass(Fe::PushRowValues,2,ModulePass::Column)?;
-                        col_table.increment_row_count(number_of_row_for_child);
-                        println!("\t\t\t\t table[{}] has now[{}] count because pushing children",col_table.table_id,col_table.row_count);
-
-                    }else{
+                if let Some((cid,col_tid,_)) = column.is_child_get_col_info() {
+                    if !d_table.iter().any(|table| table.table_id == col_tid) {
                         return Err(DErr::RootError(Fe::PushRowValues,3,Rc::TableNotFound(col_tid)));
                     }
-
+                    let number_of_row_for_child = self.get_children_table(cid, rid)
+                        .pass(Fe::PushRowValues,1,ModulePass::Lib)?.get_capa();
+                    let mut child_col_slice = [0u8; size_of::<Rcapa>()*2];
+                    child_col_slice[size_of::<Rcapa>()..].copy_from_slice(&number_of_row_for_child.to_le_bytes());
+                    column.add_slice_to_buffer(&child_col_slice,rv).pass(Fe::PushRowValues,2,ModulePass::Column)?;
                 } else {
-                    let mut row_slice = self.get_val_as_byte_slice(column, rid).pass(Fe::PushRowValues,7,ModulePass::Lib)?;
-                    println!("\t\t\t COL {} is ROW : {:?}",column.cid() ,row_slice);
-                    //println!("{}\t{}\t{}\t{:?}pushing row value - table[{:?}], col[{}] ", rv.len(), self.get_val_as_byte_slice(column, rid).pass(Fe::PushRowValues,4,ModulePass::Lib)?.len(), rv.capacity(), self.get_val_as_byte_slice(column, rid).pass(Fe::PushRowValues,5,ModulePass::Lib)?, self.get_table_info().pass(Fe::PushRowValues,6,ModulePass::Lib)?, column.cid());
+                    let mut row_slice = self.get_val_as_byte_slice(column, rid)
+                        .pass(Fe::PushRowValues,7,ModulePass::Lib)?;
                     rv.append(&mut row_slice);
                 }
             }
         }
         Ok(())
     }
-    fn push_children_struct(&self, rv: &mut Vec<u8>, cur_tid: Tid, cur_tidx : usize, d_table : &mut Vec<DBufTable>,tcapa : Rcapa, cols :&Vec<DColumn> , rec: &mut RecurseDepth)->Re<()>{
+
+    fn push_children_struct(
+        &self,
+        rv: &mut Vec<u8>,
+        cur_tid: Tid,
+        d_table: &mut Vec<DBufTable>,
+        tcapa: Rcapa,
+        cols: &Vec<DColumn>,
+        rec: &mut RecurseDepth,
+        table_index: usize,
+        row_base: Rcapa,
+        header_size: Bsize,
+        row_counters: &mut [Rcapa],
+    ) -> Re<()> {
         for rid in 0..tcapa {
             for column in cols {
-                match column.is_child_get_col_info(){
-                    Some((cid,_,_)) => {
-                        let child_table = self.get_children_table(cid, rid).pass(Fe::PushChildRec,1,ModulePass::Lib)?;
-                        child_table.push_struct_for_current_table_rec(rv,cur_tid, cur_tidx,d_table,rec).transit(Fe::PushChildRec,2)?
-                    }
-                    None => {}
+                if let Some((cid,_,_)) = column.is_child_get_col_info() {
+                    let child_table = self.get_children_table(cid, rid)
+                        .pass(Fe::PushChildRec,1,ModulePass::Lib)?;
+                    let parent_link = Some((table_index, row_base.saturating_add(rid), cid));
+                    child_table.push_struct_for_current_table_rec(
+                        rv,
+                        cur_tid,
+                        d_table,
+                        rec,
+                        parent_link,
+                        row_counters,
+                        header_size,
+                    ).transit(Fe::PushChildRec,2)?;
                 }
             }
         }
         Ok(())
     }
 }
+
+fn patch_child_link(
+    rv: &mut Vec<u8>,
+    d_table: &[DBufTable],
+    header_size: Bsize,
+    parent_tidx: usize,
+    parent_row: Rcapa,
+    cid: Cid,
+    offset: Rcapa,
+    count: Rcapa,
+) -> Re<()> {
+    let previous_tables = d_table.get(..parent_tidx)
+        .ok_or(DErr::RootError(Fe::PatchChildLink, 1, Rc::BufferTooSmall))?;
+    let parent_table = d_table.get(parent_tidx)
+        .ok_or(DErr::RootError(Fe::PatchChildLink, 2, Rc::BufferTooSmall))?;
+    let column_offset = column_offset(&parent_table.columns, cid)?;
+    let table_offset = header_size + previous_tables.iter().map(|table| table.calculate_size()).sum::<Bsize>();
+    let row_offset = table_offset + parent_table.calculate_header_size()
+        + parent_row as Bsize * parent_table.row_size as Bsize;
+    let link_offset = row_offset + column_offset;
+    let link = rv.get_mut(link_offset..link_offset + 4)
+        .ok_or(DErr::RootError(Fe::PatchChildLink, 3, Rc::BufferTooSmall))?;
+    link[..2].copy_from_slice(&offset.to_le_bytes());
+    link[2..].copy_from_slice(&count.to_le_bytes());
+    Ok(())
+}
+
+fn column_offset(columns: &[DColumn], cid: Cid) -> Re<Bsize> {
+    let mut offset = 0;
+    for column in columns {
+        if column.cid() == cid {
+            return Ok(offset);
+        }
+        offset += column.size_of_val() as Bsize;
+    }
+    Err(DErr::RootError(Fe::PatchChildLink, 4, Rc::ColumnNotFound(cid)))
+}
+
 pub trait serialize_num{
     /// return a typed variable from a slice, error when the slice is too short
     fn from_slice(slice :  &[u8]) -> Re<Self> where Self: Sized;

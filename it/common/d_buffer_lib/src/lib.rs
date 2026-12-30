@@ -1,4 +1,5 @@
 extern crate core;
+extern crate self as d_buffer_lib;
 
 mod buffer;
 mod table;
@@ -8,8 +9,11 @@ mod buffer_unsafe;
 
 use d_err_lib::{DErr, FnTransit, RootCause};
 pub use d_utils_lib::{d_token::Token,d_rolling_version::RollingVersion};
-use crate::column::Cid;
-use crate::table::Rcapa;
+pub use buffer::{Bsize, DBufTOTO, DFromDBuff, Re as DBufferRe};
+pub use column::{Cid, DColumn};
+pub use table::{DBufTable, Rcapa, Tid};
+pub use serializer::{DBuffTablesTrait, DTableBox, serialize_num, serialize_str};
+pub use d_buffer_derive::DFromDBuff;
 
 pub(crate) const MAX_COLUMN_NUM: usize = 2047;
 
@@ -1149,7 +1153,7 @@ mod tests {
     use d_utils_lib::d_rolling_version::RollingVersion;
     use d_utils_lib::d_token::Token;
     use crate::column::{Cid, DColumn};
-    use crate::{Fe, Rc, Re, ModulePass};
+    use crate::{Fe, Rc, Re, ModulePass, DFromDBuff};
     use crate::buffer::DBufTOTO;
     use crate::serializer::{serialize_num, serialize_str, DBuffTablesTrait, DTableBox};
     use crate::table::{DBufTable, Rcapa, Tid};
@@ -1217,7 +1221,7 @@ mod tests {
                 Tables::Product(dv) => {
                     let product = dv.get(rid as usize).ok_or(DErr::RootError(Fe::GetChildrenTable, 6, Rc::InvalidRowIndex(rid)))?;
                     match cid {
-                        4 => Tables::City(vec![product.origin_city.clone()]),
+                        4 => Tables::City(product.origin_city.clone()),
                         _ => return Err(DErr::RootError(Fe::GetChildrenTable, 7, Rc::ColumnNotFound(cid)))
                     }
                 }
@@ -1270,25 +1274,57 @@ mod tests {
             }
         }
     }
-    #[derive(Clone, PartialEq, Debug)]
-    pub struct Product { id: u32, name: String,price: f32,origin_city : City}
+    #[derive(Clone, PartialEq, Debug, DFromDBuff)]
+    pub struct Product {
+        #[dbuf(column = 1)]
+        id: u32,
+        #[dbuf(column = 2)]
+        name: String,
+        #[dbuf(column = 3)]
+        price: f32,
+        #[dbuf(child = 4)]
+        origin_city: Vec<City>,
+    }
 
-    #[derive(Clone, PartialEq, Debug)]
-    struct Order { id: u32, date: u64, products: Vec<Product> }
-    #[derive(Clone, PartialEq, Debug)]
-    struct City { id: u32, name: String }
-    #[derive(Clone, PartialEq, Debug)]
-    struct User { id: u32, name: String, orders: Vec<Order> ,cities: Vec<City>}
+    #[derive(Clone, PartialEq, Debug, DFromDBuff)]
+    struct Order {
+        #[dbuf(column = 1)]
+        id: u32,
+        #[dbuf(column = 2)]
+        date: u64,
+        #[dbuf(child = 3)]
+        products: Vec<Product>,
+    }
+
+    #[derive(Clone, PartialEq, Debug, DFromDBuff)]
+    struct City {
+        #[dbuf(column = 1)]
+        id: u32,
+        #[dbuf(column = 2)]
+        name: String,
+    }
+
+    #[derive(Clone, PartialEq, Debug, DFromDBuff)]
+    struct User {
+        #[dbuf(column = 1)]
+        id: u32,
+        #[dbuf(column = 2)]
+        name: String,
+        #[dbuf(child = 3)]
+        orders: Vec<Order>,
+        #[dbuf(child = 4)]
+        cities: Vec<City>,
+    }
 
     fn build_users()-> Vec<User> {
         let mut alex_order1_products = Vec::with_capacity(2);
-        alex_order1_products.push(Product{id: 0,name: "shoes".to_string(), price: 100.0,origin_city : City{id: 6,name : "tokio".to_string()}});
-        alex_order1_products.push(Product{id: 1,name: "laptop".to_string(),price: 999.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
-        alex_order1_products.push(Product{id: 2,name: "toto".to_string(),price: 999.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+        alex_order1_products.push(Product{id: 0,name: "shoes".to_string(), price: 100.0,origin_city: vec![City{id: 6,name : "tokio".to_string()}]});
+        alex_order1_products.push(Product{id: 1,name: "laptop".to_string(),price: 999.0,origin_city: vec![City{id: 1,name : "Grenoble".to_string()}]});
+        alex_order1_products.push(Product{id: 2,name: "toto".to_string(),price: 999.0,origin_city: vec![City{id: 1,name : "Grenoble".to_string()}]});
 
         let mut alex_order2_products= Vec::with_capacity(2);
-        alex_order2_products.push(Product{id: 0,name: "shoes".to_string(), price: 100.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
-        alex_order2_products.push(Product{id: 2,name: "bike".to_string(),price: 1230.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+        alex_order2_products.push(Product{id: 0,name: "shoes".to_string(), price: 100.0,origin_city: vec![City{id: 1,name : "Grenoble".to_string()}]});
+        alex_order2_products.push(Product{id: 2,name: "bike".to_string(),price: 1230.0,origin_city: vec![City{id: 1,name : "Grenoble".to_string()}]});
 
         let mut alex_orders= Vec::with_capacity(2);
         alex_orders.push(Order{id: 1,date: 2022,products:alex_order1_products,});
@@ -1298,12 +1334,12 @@ mod tests {
         alex_city.push(City{id: 1,name : "Grenoble".to_string()});
 
         let mut fany_order1_products = Vec::with_capacity(2);
-        fany_order1_products.push(Product{id: 3,name: "harness".to_string(), price: 53.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
-        fany_order1_products.push(Product{id: 4,name: "rope".to_string(),price: 125.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+        fany_order1_products.push(Product{id: 3,name: "harness".to_string(), price: 53.0,origin_city: vec![City{id: 1,name : "Grenoble".to_string()}]});
+        fany_order1_products.push(Product{id: 4,name: "rope".to_string(),price: 125.0,origin_city: vec![City{id: 1,name : "Grenoble".to_string()}]});
 
         let mut fany_order2_products = Vec::with_capacity(2);
-        fany_order2_products.push(Product{id: 5,name: "carabiner".to_string(), price: 15.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
-        fany_order2_products.push(Product{id: 1,name: "laptop".to_string(),price: 999.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+        fany_order2_products.push(Product{id: 5,name: "carabiner".to_string(), price: 15.0,origin_city: vec![City{id: 1,name : "Grenoble".to_string()}]});
+        fany_order2_products.push(Product{id: 1,name: "laptop".to_string(),price: 999.0,origin_city: vec![City{id: 1,name : "Grenoble".to_string()}]});
 
         let mut fany_orders = Vec::with_capacity(2);
         fany_orders.push(Order{id: 1,date: 2021,products:fany_order1_products,});
@@ -1323,117 +1359,7 @@ mod tests {
         raw.get(offset..offset.saturating_add(size))
             .ok_or(DErr::RootError(Fe::FromDbuff, 1, Rc::BufferTooSmall))
     }
-    fn take<'a>(raw: &'a [u8], idx: &mut usize, size: usize) -> Re<&'a [u8]> {
-        let slice = slice_at(raw, *idx, size)?;
-        *idx += size;
-        Ok(slice)
-    }
-    fn read_num<T: serialize_num>(raw: &[u8], idx: &mut usize, size: usize) -> Re<T> {
-        let slice = take(raw, idx, size)?;
-        T::from_slice(slice).pass(Fe::FromDbuff, 2, ModulePass::Serializer)
-    }
-    impl User {
-        fn from_dbuff(buffer: &DBufTOTO) -> Re<Vec<User>> {
-            let user_table = buffer.tables.iter().find(|t| t.table_id == 1).ok_or(DErr::RootError(Fe::FromDbuff, 3, Rc::DBufNotFound(1)))?;
-            let order_table = buffer.tables.iter().find(|t| t.table_id == 3).ok_or(DErr::RootError(Fe::FromDbuff, 4, Rc::DBufNotFound(3)))?;
-            let city_table = buffer.tables.iter().find(|t| t.table_id == 2).ok_or(DErr::RootError(Fe::FromDbuff, 5, Rc::DBufNotFound(2)))?;
-            let product_table = buffer.tables.iter().find(|t| t.table_id == 4).ok_or(DErr::RootError(Fe::FromDbuff, 6, Rc::DBufNotFound(4)))?;
 
-            let mut users = Vec::new();
-            for i in 0..user_table.row_count{
-                let row_offset = buffer.calculate_header_size() + user_table.calculate_header_size() + (i as usize * user_table.row_size as usize);
-                let row_data = slice_at(&buffer.raw_values, row_offset, user_table.row_size as usize)?;
-
-                let mut idx = 0;
-                let id = read_num::<u32>(row_data, &mut idx, 4)?;
-                let name_bytes = take(row_data, &mut idx, 50)?;
-                let name = String::from_utf8_lossy(name_bytes).trim_end_matches('\0').to_string();
-
-                let orders_offset = read_num::<u16>(row_data, &mut idx, 2)? as usize;
-                let orders_count = read_num::<u16>(row_data, &mut idx, 2)? as usize;
-
-                let cities_offset = read_num::<u16>(row_data, &mut idx, 2)? as usize;
-                let cities_count = read_num::<u16>(row_data, &mut idx, 2)? as usize;
-
-                let mut user_orders = Vec::new();
-                for j in orders_offset..orders_offset + orders_count {
-                    let o_row_offset = buffer.calculate_header_size() +
-                                       user_table.calculate_size() +
-                                       order_table.calculate_header_size() +
-                                       (j * order_table.row_size as usize);
-                    let o_row_data = slice_at(&buffer.raw_values, o_row_offset, order_table.row_size as usize)?;
-
-                    let mut o_idx = 0;
-                    let o_id = read_num::<u32>(o_row_data, &mut o_idx, 4)?;
-                    let o_date = read_num::<u64>(o_row_data, &mut o_idx, 8)?;
-
-                    let products_offset = read_num::<u16>(o_row_data, &mut o_idx, 2)? as usize;
-                    let products_count = read_num::<u16>(o_row_data, &mut o_idx, 2)? as usize;
-
-                    let mut order_products = Vec::new();
-                    for k in products_offset..products_offset + products_count {
-                        let p_row_offset = buffer.calculate_header_size() +
-                                           user_table.calculate_size() +
-                                           order_table.calculate_size() +
-                                           product_table.calculate_header_size() +
-                                           (k * product_table.row_size as usize);
-                        let p_row_data = slice_at(&buffer.raw_values, p_row_offset, product_table.row_size as usize)?;
-
-                        let mut p_idx = 0;
-                        let p_id = read_num::<u32>(p_row_data, &mut p_idx, 4)?;
-                        let p_name_bytes = take(p_row_data, &mut p_idx, 50)?;
-                        let p_name = String::from_utf8_lossy(p_name_bytes).trim_end_matches('\0').to_string();
-                        let p_price = read_num::<f32>(p_row_data, &mut p_idx, 4)?;
-
-                        let p_city_offset = read_num::<u16>(p_row_data, &mut p_idx, 2)? as usize;
-                        let _p_city_count = read_num::<u16>(p_row_data, &mut p_idx, 2)? as usize;
-
-                        // Origin city for product
-                        let pc_row_offset = buffer.calculate_header_size() +
-                                            user_table.calculate_size() +
-                                            order_table.calculate_size() +
-                                            product_table.calculate_size() +
-                                            city_table.calculate_header_size() +
-                                            (p_city_offset * city_table.row_size as usize);
-                        let pc_row_data = slice_at(&buffer.raw_values, pc_row_offset, city_table.row_size as usize)?;
-                        let mut pc_idx = 0;
-                        let pc_id = read_num::<u32>(pc_row_data, &mut pc_idx, 4)?;
-                        let pc_name_bytes = take(pc_row_data, &mut pc_idx, 50)?;
-                        let pc_name = String::from_utf8_lossy(pc_name_bytes).trim_end_matches('\0').to_string();
-
-                        order_products.push(Product {
-                            id: p_id,
-                            name: p_name,
-                            price: p_price,
-                            origin_city: City { id: pc_id, name: pc_name }
-                        });
-                    }
-                    user_orders.push(Order { id: o_id, date: o_date, products: order_products });
-                }
-
-                let mut user_cities = Vec::new();
-                for j in cities_offset..cities_offset + cities_count {
-                    let c_row_offset = buffer.calculate_header_size() +
-                                       user_table.calculate_size() +
-                                       order_table.calculate_size() +
-                                       product_table.calculate_size() +
-                                       city_table.calculate_header_size() +
-                                       (j * city_table.row_size as usize);
-                    let c_row_data = slice_at(&buffer.raw_values, c_row_offset, city_table.row_size as usize)?;
-
-                    let mut c_idx = 0;
-                    let c_id = read_num::<u32>(c_row_data, &mut c_idx, 4)?;
-                    let c_name_bytes = take(c_row_data, &mut c_idx, 50)?;
-                    let c_name = String::from_utf8_lossy(c_name_bytes).trim_end_matches('\0').to_string();
-
-                    user_cities.push(City { id: c_id, name: c_name });
-                }
-
-                users.push(User { id, name, orders: user_orders, cities: user_cities });
-            }
-            Ok(users)
-        }
-    }
     #[test]
     fn test_build_users(){
         let users = build_users();
@@ -1455,8 +1381,9 @@ mod tests {
             + row_index * table.row_size as usize;
         let row = slice_at(&buffer.raw_values, row_offset, table.row_size as usize).unwrap();
         let mut idx = 4 + 50 + link_index * 4; // id (u32) + name (char 50), then (offset, count) links
-        let offset = read_num::<u16>(row, &mut idx, 2).unwrap();
-        let count = read_num::<u16>(row, &mut idx, 2).unwrap();
+        let offset = u16::from_le_bytes(row[idx..idx + 2].try_into().unwrap());
+        idx += 2;
+        let count = u16::from_le_bytes(row[idx..idx + 2].try_into().unwrap());
         (offset, count)
     }
 
@@ -1484,7 +1411,7 @@ mod tests {
                     id: 0,
                     name: "shoes".to_string(),
                     price: 100.0,
-                    origin_city: City { id: 6, name: "tokio".to_string() },
+                    origin_city: vec![City{ id: 6, name: "tokio".to_string() }],
                 }],
             }],
             cities: vec![],
