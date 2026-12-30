@@ -1280,6 +1280,45 @@ mod tests {
     #[derive(Clone, PartialEq, Debug)]
     struct User { id: u32, name: String, orders: Vec<Order> ,cities: Vec<City>}
 
+    fn build_users()-> Vec<User> {
+        let mut alex_order1_products = Vec::with_capacity(2);
+        alex_order1_products.push(Product{id: 0,name: "shoes".to_string(), price: 100.0,origin_city : City{id: 6,name : "tokio".to_string()}});
+        alex_order1_products.push(Product{id: 1,name: "laptop".to_string(),price: 999.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+        alex_order1_products.push(Product{id: 2,name: "toto".to_string(),price: 999.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+
+        let mut alex_order2_products= Vec::with_capacity(2);
+        alex_order2_products.push(Product{id: 0,name: "shoes".to_string(), price: 100.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+        alex_order2_products.push(Product{id: 2,name: "bike".to_string(),price: 1230.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+
+        let mut alex_orders= Vec::with_capacity(2);
+        alex_orders.push(Order{id: 1,date: 2022,products:alex_order1_products,});
+        alex_orders.push(Order{id: 2,date: 2023,products:alex_order2_products,});
+
+        let mut alex_city = Vec::with_capacity(1);
+        alex_city.push(City{id: 1,name : "Grenoble".to_string()});
+
+        let mut fany_order1_products = Vec::with_capacity(2);
+        fany_order1_products.push(Product{id: 3,name: "harness".to_string(), price: 53.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+        fany_order1_products.push(Product{id: 4,name: "rope".to_string(),price: 125.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+
+        let mut fany_order2_products = Vec::with_capacity(2);
+        fany_order2_products.push(Product{id: 5,name: "carabiner".to_string(), price: 15.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+        fany_order2_products.push(Product{id: 1,name: "laptop".to_string(),price: 999.0,origin_city : City{id: 1,name : "Grenoble".to_string()}});
+
+        let mut fany_orders = Vec::with_capacity(2);
+        fany_orders.push(Order{id: 1,date: 2021,products:fany_order1_products,});
+        fany_orders.push(Order{id: 1,date: 2024,products:fany_order2_products,});
+
+        let mut fany_city = Vec::with_capacity(1);
+        fany_city.push(City{id: 1,name : "Praha".to_string()});
+
+        let mut ret = Vec::with_capacity(2);
+        ret.push(User{ id: 0,name: "alex".to_string(),orders: alex_orders,cities: alex_city,});
+        ret.push(User{ id: 0,name: "fany".to_string(),orders: fany_orders,cities: fany_city,});
+
+        ret
+    }
+
     fn slice_at<'a>(raw: &'a [u8], offset: usize, size: usize) -> Re<&'a [u8]> {
         raw.get(offset..offset.saturating_add(size))
             .ok_or(DErr::RootError(Fe::FromDbuff, 1, Rc::BufferTooSmall))
@@ -1395,6 +1434,15 @@ mod tests {
             Ok(users)
         }
     }
+    #[test]
+    fn test_build_users(){
+        let users = build_users();
+        let ub : DTableBox = Box::new(Tables::User(users.clone()));
+        let mut buffer = DBufTOTO::new(ub,0,RollingVersion::Current,Token::None,Token::None,4).unwrap();
+        println!("{:#}",buffer);
+        let returned_users = User::from_dbuff(&buffer).unwrap();
+        assert_eq!(users, returned_users);
+    }
 
     fn build_buffer(users: Vec<User>) -> DBufTOTO {
         let ub: DTableBox = Box::new(Tables::User(users));
@@ -1462,13 +1510,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "writer stores child table row_count at parent write time (always 0); push_rowvalues needs a running offset per child table"]
+   // #[ignore = "writer stores child table row_count at parent write time (always 0); push_rowvalues needs a running offset per child table"]
     fn child_link_multiple_parents() {
         let users = vec![
-            User { id: 0, name: "a".to_string(), orders: vec![Order { id: 1, date: 1, products: vec![] }], cities: vec![] },
-            User { id: 1, name: "b".to_string(), orders: vec![Order { id: 2, date: 2, products: vec![] }], cities: vec![] },
+            User { id: 66, name: "a".to_string(), orders: vec![Order { id: 3, date: 4, products: vec![] }], cities: vec![] },
+            User { id: 77, name: "b".to_string(), orders: vec![Order { id: 2, date: 2, products: vec![] }], cities: vec![] },
         ];
         let buffer = build_buffer(users);
+        println!("{:#}",buffer);
         assert_eq!(read_user_child_link(&buffer, 0, 0), (0, 1));
         assert_eq!(read_user_child_link(&buffer, 1, 0), (1, 1));
     }

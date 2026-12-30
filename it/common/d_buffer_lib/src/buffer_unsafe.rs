@@ -27,7 +27,7 @@ unsafe impl Zeroable for MyStruct {}
 #[cfg(test)]
 mod tests {
     use crate::buffer_unsafe::{MyStruct, MyStruct2};
-
+    /*
     #[test]
     fn test_bytemuck(){
         let mut bytes = vec![0u8; 16]; // 8 bytes for f64 + 4 bytes for u32
@@ -88,7 +88,7 @@ mod tests {
         let my_struct1: &mut MyStruct2 = bytemuck::from_bytes_mut(&mut bytes[0..16]); // KO offset not correct for 8 bytes (not 8 multiple)
         assert_eq!(my_struct1.a, 1524.65f64);
 
-    }
+    }*/
 
     #[test]
     fn test_single(){

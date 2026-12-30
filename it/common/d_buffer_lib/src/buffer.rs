@@ -125,7 +125,7 @@ impl DBufTOTO {
         for (tid,tidx) in tables_ids {
             println!("BUFFER PUSH TABLE {}.{}",tidx,tid);
             self.tables[tidx].push_header_rowvalues(&mut self.raw_values).pass(Fe::BuildRowValues,1,ModulePass::Table)?;
-            table_in.push_box_value_rec(&mut self.raw_values,tid,tidx,&mut self.tables,rec.iter_on_same()).pass(Fe::BuildRowValues,2,ModulePass::Serializer)?;
+            table_in.push_struct_for_current_table_rec(&mut self.raw_values,tid,tidx,&mut self.tables,rec.iter_on_same()).pass(Fe::BuildRowValues,2,ModulePass::Serializer)?;
         }
         Ok(())
     }
